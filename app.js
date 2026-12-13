@@ -75,6 +75,7 @@
   let soundStyle = localStorage.getItem('tablaSound') || "tabla";
   let bpm = parseInt(localStorage.getItem('tablaBpm'), 10) || 80;
   let volume = parseFloat(localStorage.getItem('tablaVol')) || 0.8;
+  let muted = localStorage.getItem('tablaMuted') === 'true';
   let currentTheme = localStorage.getItem('tablaTheme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
   let audioBuffers = {};
@@ -91,6 +92,7 @@
   let beatQueue = [];
   let rafID = null;
   let playbackStartCtxTime = 0;
+  let rampOriginCtxTime = 0;
   let elapsedAccum = 0;
 
   // Practice features state
@@ -140,6 +142,7 @@
   const volLabel = document.getElementById("volLabel");
   const volDown = document.getElementById("volDown");
   const volUp = document.getElementById("volUp");
+  const muteBtn = document.getElementById("muteBtn");
   const playBtn = document.getElementById("playBtn");
   const themeToggle = document.getElementById("themeToggle");
   const tapAlongCb = document.getElementById("tapAlongMode");
@@ -168,6 +171,29 @@
   themeToggle.addEventListener('click', ()=> {
     applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
   });
+
+  // ---------- Page size ----------
+  // Enlarge the whole page (+10%, +25%, +50%, +100%) so it can be read from
+  // the drum, a few feet from the screen. Zooming the root element reflows
+  // the layout like browser zoom, so nothing overflows on narrow screens.
+  const ZOOM_LEVELS = [100, 110, 125, 150, 200];
+  const zoomToggle = document.getElementById("zoomToggle");
+  let zoomLevel = parseInt(localStorage.getItem('tablaZoom'), 10);
+  if (!ZOOM_LEVELS.includes(zoomLevel)) zoomLevel = 100;
+
+  function applyZoom(level){
+    zoomLevel = level;
+    localStorage.setItem('tablaZoom', level);
+    document.documentElement.style.zoom = level === 100 ? "" : String(level / 100);
+    zoomToggle.textContent = `${level}%`;
+    const next = ZOOM_LEVELS[(ZOOM_LEVELS.indexOf(level) + 1) % ZOOM_LEVELS.length];
+    zoomToggle.title = `Page size ${level}% — click for ${next}%`;
+  }
+
+  zoomToggle.addEventListener('click', ()=> {
+    applyZoom(ZOOM_LEVELS[(ZOOM_LEVELS.indexOf(zoomLevel) + 1) % ZOOM_LEVELS.length]);
+  });
+  applyZoom(zoomLevel);
 
   // ---------- Build taal selector ----------
   function buildTaalSelector(){
@@ -265,7 +291,7 @@
     if (!audioCtx){
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       masterGain = audioCtx.createGain();
-      masterGain.gain.value = volume;
+      masterGain.gain.value = muted ? 0 : volume;
       // Fixed loudness boost, driven into the compressor below — the
       // compressor absorbs the extra peak level, so this raises overall
       // volume without distortion. Turn this up/down to taste.
@@ -541,7 +567,7 @@
     }
 
     if (tempoRampMode){
-      const cycleElapsed = Math.floor((now - playbackStartCtxTime) / (secondsPerBeat() * beatTable.length));
+      const cycleElapsed = Math.floor(Math.max(0, now - rampOriginCtxTime) / (secondsPerBeat() * beatTable.length));
       if (cycleElapsed > tempoRampCounter){
         tempoRampCounter = cycleElapsed;
         if (tempoRampCounter % tempoRampInterval === 0 && tempoRampCounter > 0){
@@ -571,15 +597,30 @@
   }
 
   // ---------- Transport ----------
+  // Start a few beats before sam (beat 13 of Teentaal: 13, 14, 15, 16, sam)
+  // so the player has time to get their hands on the drum and comes in on
+  // sam, instead of having to strike the instant they press Start. In loop
+  // mode the lead-in is the end of the loop, since that precedes its start.
+  const LEAD_IN_FROM_END = 3; // start on beat (cycle length - 3)
+  function leadInStartBeat(){
+    if (loopMode) return Math.max(loopStart, loopEnd - LEAD_IN_FROM_END);
+    return Math.max(0, beatTable.length - 1 - LEAD_IN_FROM_END);
+  }
+
   function startPlayback(){
     ensureAudio();
     if (isLoading) return;
     audioCtx.resume();
     isPlaying = true;
-    currentBeatNumber = loopMode ? loopStart : 0;
+    currentBeatNumber = leadInStartBeat();
     beatQueue = [];
     nextNoteTime = audioCtx.currentTime + 0.06;
     playbackStartCtxTime = audioCtx.currentTime;
+    // Count tempo-ramp cycles from the first sam, not from the lead-in.
+    const firstCycleBeat = loopMode ? loopStart : 0;
+    const leadInBeats = currentBeatNumber === firstCycleBeat ? 0
+      : (loopMode ? loopEnd : beatTable.length - 1) - currentBeatNumber + 1;
+    rampOriginCtxTime = nextNoteTime + leadInBeats * secondsPerBeat();
     elapsedAccum = 0;
     tempoRampCounter = 0;
     if (sessionTimerMode) sessionTimerStart = 0;
@@ -916,12 +957,40 @@
     volume = Math.min(100, Math.max(0, v)) / 100;
     volSlider.value = v;
     localStorage.setItem('tablaVol', volume);
-    volLabel.textContent = `${Math.round(v)}%`;
-    if (masterGain) masterGain.gain.value = volume;
+    applyGain();
   }
-  volSlider.addEventListener("input", e=> setVolume(e.target.value));
-  volDown.addEventListener("click", ()=> setVolume(parseInt(volSlider.value,10)-5));
-  volUp.addEventListener("click", ()=> setVolume(parseInt(volSlider.value,10)+5));
+
+  // Mute silences output without touching the saved volume level, so
+  // unmuting restores exactly what was there. Adjusting volume unmutes.
+  function setMuted(m){
+    muted = m;
+    localStorage.setItem('tablaMuted', muted);
+    muteBtn.textContent = muted ? "🔇" : "🔊";
+    muteBtn.classList.toggle("muted", muted);
+    muteBtn.setAttribute("aria-pressed", muted);
+    muteBtn.title = muted ? "Unmute (M)" : "Mute (M)";
+    applyGain();
+  }
+
+  function applyGain(){
+    volLabel.textContent = muted ? "Muted" : `${Math.round(volume*100)}%`;
+    if (masterGain) masterGain.gain.value = muted ? 0 : volume;
+  }
+
+  function adjustVolume(v){
+    if (muted) setMuted(false);
+    setVolume(v);
+  }
+  volSlider.addEventListener("input", e=> adjustVolume(e.target.value));
+  volDown.addEventListener("click", ()=> adjustVolume(parseInt(volSlider.value,10)-5));
+  volUp.addEventListener("click", ()=> adjustVolume(parseInt(volSlider.value,10)+5));
+  muteBtn.addEventListener("click", ()=> setMuted(!muted));
+  document.addEventListener("keydown", (e)=>{
+    if (e.code === "KeyM" && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !["INPUT","SELECT","TEXTAREA"].includes(e.target.tagName)){
+      setMuted(!muted);
+    }
+  });
 
   // ---------- Build info ----------
   // The site deploys straight from main (no build step), so the latest
@@ -953,6 +1022,7 @@
   updateStatsIdle();
   setBpm(bpm);
   setVolume(volume*100);
+  setMuted(muted);
 
   ensureAudio();
   showBuildInfo();

@@ -82,6 +82,8 @@ header p{
   transition:.2s border-color, .2s background;
 }
 .theme-toggle:hover{ border-color:var(--gold-dim); }
+.header-actions{ display:flex; gap:8px; }
+.zoom-toggle{ width:auto; min-width:52px; padding:0 8px; font-size:.85rem; font-weight:600; }
 .panel{
   background:var(--panel);
   border:1px solid var(--panel-border);
@@ -319,6 +321,8 @@ input[type=range]::-moz-range-thumb{
   line-height:1;
 }
 .step-btn:hover{ border-color:var(--gold-dim); background:var(--bg); }
+.mute-btn{ min-width:38px; }
+.mute-btn.muted{ border-color:var(--gold-dim); background:var(--bg); }
 .preset-btn{
   flex:1;
   background:var(--bg2);
