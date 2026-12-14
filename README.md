@@ -11,9 +11,6 @@ A web-based metronome for practicing Indian classical percussion (tabla) taals. 
 - **Volume Control**: Synthesized clicks (no audio files needed)
 - **Stats**: Beat counter, vibhag counter, elapsed time in hh:mm:ss
 - **Sound Profiles**: Choose from 'Default', 'Bright', 'Mellow', or 'Melodic' sound characteristics.
-- **Practice Features**:
-  - **Tap-Along Mode**: Tap along to the beat and get feedback on your sync.
-  - **Loop Section**: Practice specific sections of a taal by setting start and end beats.
 - **Lead-in**: Playback starts a few beats before sam (beat 13 in Teentaal) so you have time to get ready and come in on sam
 - **Keyboard Shortcuts**: Space bar to start/stop, M to mute/unmute
 

@@ -11,6 +11,7 @@
   --text-dim:#b8a996;
   --danger:#c1442d;
   --highlight-ring: #fffbe8;
+  --ring-edge: #14100d; /* dark edges either side of the highlight ring */
   --radius:14px;
 }
 html[data-theme="light"]{
@@ -132,13 +133,13 @@ header p{
   height:96px;
 }
 .dot{
-  width:34px;
-  height:34px;
+  width:42.5px;
+  height:42.5px;
   border-radius:50%;
   display:flex;
   align-items:center;
   justify-content:center;
-  font-size:.78rem;
+  font-size:.975rem;
   font-weight:700;
   color:#1b1512;
   background:#5a4c3f;
@@ -149,8 +150,17 @@ header p{
 .dot.tali{ background:var(--terracotta); color:#fff; }
 .dot.khali{ background:transparent; border-color:var(--teal); color:var(--teal); }
 .dot.plain{ background:#4a3d33; color:#d8cabb; }
+/* Current beat: a light ring sandwiched between dark edges (the border on
+   the outside, a thin inset line on the inside) so it stands out on every
+   dot colour and in both themes — a light ring alone vanishes on the light
+   theme's pale background and on the gold sam dot. */
 .beat.current .dot{
-  box-shadow:inset 0 0 0 3px var(--highlight-ring), 0 0 12px rgba(224, 168, 54, 0.4);
+  /* 3px dark border, 4.5px light ring, 2.5px dark inner edge. box-sizing is
+     border-box, so the thicker border grows inward and the dot keeps its size. */
+  --current-ring: inset 0 0 0 4.5px var(--highlight-ring), inset 0 0 0 7px var(--ring-edge);
+  border-width:3px;
+  border-color:var(--ring-edge);
+  box-shadow:var(--current-ring), 0 0 12px rgba(224, 168, 54, 0.4);
 }
 /* Last beat of the cycle: dashed ring marks the turnaround into sam */
 .beat.cycle-end .dot{
@@ -159,7 +169,7 @@ header p{
 }
 .beat.cycle-end.current .dot{
   outline-color:var(--gold);
-  box-shadow:inset 0 0 0 3px var(--highlight-ring), 0 0 16px rgba(224, 168, 54, 0.7);
+  box-shadow:var(--current-ring), 0 0 16px rgba(224, 168, 54, 0.7);
 }
 .beat .bol{
   font-size:1.02rem;
@@ -422,90 +432,6 @@ input[type=range]::-moz-range-thumb{
   background:linear-gradient(135deg,var(--danger),#8f3120);
   color:#fff;
   box-shadow:0 4px 14px rgba(193,68,45,.25);
-}
-
-/* Practice Features */
-.practice-panel{
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:12px;
-}
-@media (max-width:560px){ .practice-panel{ grid-template-columns:1fr; } }
-.practice-option{
-  display:flex;
-  align-items:center;
-  gap:10px;
-  padding:8px 10px;
-  background:var(--bg2);
-  border:1px solid var(--panel-border);
-  border-radius:8px;
-}
-.practice-option input[type=checkbox]{
-  width:18px;
-  height:18px;
-  cursor:pointer;
-}
-.practice-option label{
-  flex:1;
-  cursor:pointer;
-  font-size:.85rem;
-}
-.loop-controls{
-  margin-top:8px;
-  display:flex;
-  gap:8px;
-  align-items:center;
-}
-.loop-controls label{ font-size:.8rem; color:var(--text-dim); }
-.loop-controls select{
-  background:var(--bg2);
-  border:1px solid var(--panel-border);
-  color:var(--text);
-  border-radius:6px;
-  padding:4px 6px;
-  cursor:pointer;
-  font-size:.85rem;
-}
-.tempo-ramp-row{
-  display:flex;
-  gap:8px;
-  margin-top:6px;
-  align-items:center;
-}
-.tempo-ramp-row input{ width:50px; }
-
-.tap-feedback{
-  margin-top:8px;
-  padding:8px;
-  background:var(--bg2);
-  border-radius:6px;
-  text-align:center;
-  font-size:.8rem;
-  color:var(--text-dim);
-  min-height:20px;
-}
-.tap-feedback.good{ color:var(--gold); font-weight:600; }
-.tap-feedback.bad{ color:var(--danger); font-weight:600; }
-
-.tap-indicator{
-  width:100%;
-  height:4px;
-  background:var(--panel-border);
-  border-radius:2px;
-  margin-top:6px;
-  transition:background .1s;
-}
-.tap-indicator.tap-flash{
-  background:var(--gold);
-  box-shadow:0 0 8px var(--gold);
-}
-
-.tap-stats{
-  margin-top:6px;
-  padding:6px 8px;
-  background:var(--bg2);
-  border-radius:6px;
-  text-align:center;
 }
 
 .footer-version {

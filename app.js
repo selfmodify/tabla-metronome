@@ -92,34 +92,10 @@
   let beatQueue = [];
   let rafID = null;
   let playbackStartCtxTime = 0;
-  let rampOriginCtxTime = 0;
   let elapsedAccum = 0;
-
-  // Practice features state
-  let tapAlongMode = false;
-  let loopMode = false;
-  let loopStart = 0;
-  let loopEnd = 0;
-  let tempoRampMode = false;
-  let tempoRampAmount = 2;
-  let tempoRampInterval = 4;
-  let tempoRampCounter = 0;
-  let sessionTimerMode = false;
-  let sessionTimerDuration = 10;
-  let sessionTimerStart = 0;
-  let lastTapTime = 0;
-  let tapTimings = [];
-  let tapStats = { totalTaps: 0, accuracyScores: [], avgAccuracy: 0, bestAccuracy: 100, worstAccuracy: 0 };
-  let micStream = null;
-  let audioAnalyser = null;
-  let lastDetectedPeakTime = 0;
-  let peakHistory = [];
 
   const LOOKAHEAD_MS = 25;
   const SCHEDULE_AHEAD = 0.12;
-  const TAP_SYNC_TOLERANCE_MS = 100;
-  const MIC_PEAK_THRESHOLD = 0.15;
-  const MIC_PEAK_DEBOUNCE_MS = 150;
 
   // ---------- DOM refs ----------
   const taalSelector = document.getElementById("taalSelector");
@@ -145,20 +121,6 @@
   const muteBtn = document.getElementById("muteBtn");
   const playBtn = document.getElementById("playBtn");
   const themeToggle = document.getElementById("themeToggle");
-  const tapAlongCb = document.getElementById("tapAlongMode");
-  const loopModeCb = document.getElementById("loopMode");
-  const tempoRampCb = document.getElementById("tempoRamp");
-  const sessionTimerCb = document.getElementById("sessionTimer");
-  const loopControls = document.getElementById("loopControls");
-  const loopStartSel = document.getElementById("loopStart");
-  const loopEndSel = document.getElementById("loopEnd");
-  const tempoRampControls = document.getElementById("tempoRampControls");
-  const rampAmount = document.getElementById("rampAmount");
-  const rampInterval = document.getElementById("rampInterval");
-  const sessionTimerControls = document.getElementById("sessionTimerControls");
-  const timerDuration = document.getElementById("timerDuration");
-  const timerDisplay = document.getElementById("timerDisplay");
-  const tapFeedback = document.getElementById("tapFeedback");
 
   // ---------- Theme ----------
   function applyTheme(theme){
@@ -221,7 +183,6 @@
     beatTable = beatInfoTable(TAALS[key]);
     stopPlayback(true);
     buildBeatStrip();
-    updateLoopSelects();
     updateStatsIdle();
   }
 
@@ -264,26 +225,6 @@
     bigBol.innerHTML = "&nbsp;";
     elapsedEl.textContent = "00:00:00";
     beatCircleEls.forEach(el=> el.classList.remove("current"));
-  }
-
-  function updateLoopSelects(){
-    const taal = TAALS[currentTaalKey];
-    const totalBeats = beatTable.length;
-    loopStartSel.innerHTML = "";
-    loopEndSel.innerHTML = "";
-    for (let i=0;i<totalBeats;i++){
-      const optStart = document.createElement("option");
-      optStart.value = i;
-      optStart.textContent = `Beat ${i+1}`;
-      loopStartSel.appendChild(optStart);
-
-      const optEnd = document.createElement("option");
-      optEnd.value = i;
-      optEnd.textContent = `Beat ${i+1}`;
-      loopEndSel.appendChild(optEnd);
-    }
-    loopEnd = totalBeats - 1;
-    loopEndSel.value = loopEnd;
   }
 
   // ---------- Audio ----------
@@ -507,7 +448,6 @@
   function secondsPerBeat(){ return 60.0 / bpm; }
 
   function scheduleNote(beatNumber, time){
-    if (loopMode && (beatNumber < loopStart || beatNumber > loopEnd)) return;
     beatQueue.push({ beatNumber, time });
     const accent = beatTable[beatNumber].accent;
     const bol = TAALS[currentTaalKey].bols[beatNumber];
@@ -520,18 +460,12 @@
     } else {
       playBol(bol, accent, time);
     }
-    const lastBeat = loopMode ? loopEnd : beatTable.length - 1;
-    if (beatNumber === lastBeat) cycleEndCue(time);
+    if (beatNumber === beatTable.length - 1) cycleEndCue(time);
   }
 
   function advanceBeat(){
     nextNoteTime += secondsPerBeat();
-    if (loopMode){
-      currentBeatNumber++;
-      if (currentBeatNumber > loopEnd) currentBeatNumber = loopStart;
-    } else {
-      currentBeatNumber = (currentBeatNumber + 1) % beatTable.length;
-    }
+    currentBeatNumber = (currentBeatNumber + 1) % beatTable.length;
   }
 
   function scheduler(){
@@ -555,27 +489,6 @@
     }
     const elapsed = elapsedAccum + (now - playbackStartCtxTime);
     elapsedEl.textContent = formatTime(elapsed);
-
-    if (sessionTimerMode){
-      const sessionElapsed = elapsed - sessionTimerStart;
-      const sessionRemaining = Math.max(0, sessionTimerDuration * 60 - sessionElapsed);
-      timerDisplay.textContent = formatTime(sessionRemaining);
-      if (sessionRemaining <= 0){
-        stopPlayback(false);
-        alert("Practice session complete!");
-      }
-    }
-
-    if (tempoRampMode){
-      const cycleElapsed = Math.floor(Math.max(0, now - rampOriginCtxTime) / (secondsPerBeat() * beatTable.length));
-      if (cycleElapsed > tempoRampCounter){
-        tempoRampCounter = cycleElapsed;
-        if (tempoRampCounter % tempoRampInterval === 0 && tempoRampCounter > 0){
-          setBpm(bpm + tempoRampAmount);
-        }
-      }
-    }
-
     rafID = requestAnimationFrame(uiLoop);
   }
 
@@ -599,11 +512,9 @@
   // ---------- Transport ----------
   // Start a few beats before sam (beat 13 of Teentaal: 13, 14, 15, 16, sam)
   // so the player has time to get their hands on the drum and comes in on
-  // sam, instead of having to strike the instant they press Start. In loop
-  // mode the lead-in is the end of the loop, since that precedes its start.
+  // sam, instead of having to strike the instant they press Start.
   const LEAD_IN_FROM_END = 3; // start on beat (cycle length - 3)
   function leadInStartBeat(){
-    if (loopMode) return Math.max(loopStart, loopEnd - LEAD_IN_FROM_END);
     return Math.max(0, beatTable.length - 1 - LEAD_IN_FROM_END);
   }
 
@@ -616,22 +527,12 @@
     beatQueue = [];
     nextNoteTime = audioCtx.currentTime + 0.06;
     playbackStartCtxTime = audioCtx.currentTime;
-    // Count tempo-ramp cycles from the first sam, not from the lead-in.
-    const firstCycleBeat = loopMode ? loopStart : 0;
-    const leadInBeats = currentBeatNumber === firstCycleBeat ? 0
-      : (loopMode ? loopEnd : beatTable.length - 1) - currentBeatNumber + 1;
-    rampOriginCtxTime = nextNoteTime + leadInBeats * secondsPerBeat();
     elapsedAccum = 0;
-    tempoRampCounter = 0;
-    if (sessionTimerMode) sessionTimerStart = 0;
     playBtn.textContent = "Stop";
     playBtn.classList.add("playing");
     scheduler();
     renderBeat(currentBeatNumber);
     rafID = requestAnimationFrame(uiLoop);
-    if (tapAlongMode) {
-      startMicDetection();
-    }
   }
 
   function stopPlayback(silent){
@@ -641,7 +542,6 @@
     beatQueue = [];
     playBtn.textContent = "Start";
     playBtn.classList.remove("playing");
-    stopMicDetection();
     if (!silent) { updateStatsIdle(); }
   }
 
@@ -655,273 +555,6 @@
       e.preventDefault();
       playBtn.click();
     }
-  });
-
-  // ---------- Tap-along mode ----------
-  function detectTapSync(){
-    const now = performance.now();
-    tapTimings.push(now);
-    tapTimings = tapTimings.filter(t => now - t < 3000);
-
-    const feedbackEl = document.getElementById("tapIndicator");
-    if (feedbackEl) {
-      feedbackEl.classList.add("tap-flash");
-      setTimeout(() => feedbackEl?.classList.remove("tap-flash"), 200);
-    }
-
-    if (tapTimings.length < 2){
-      tapFeedback.textContent = "Tap again to sync...";
-      tapFeedback.className = "tap-feedback";
-      tapFeedback.style.display = "block";
-      return;
-    }
-
-    const intervals = [];
-    for (let i=1;i<tapTimings.length;i++){
-      intervals.push(tapTimings[i] - tapTimings[i-1]);
-    }
-    const avgTapInterval = intervals.reduce((a,b)=>a+b,0) / intervals.length;
-    const expectedInterval = secondsPerBeat() * 1000;
-    const diffMs = Math.abs(avgTapInterval - expectedInterval);
-    const accuracy = Math.max(0, 100 - (diffMs / expectedInterval) * 100);
-
-    tapStats.totalTaps++;
-    tapStats.accuracyScores.push(accuracy);
-    tapStats.avgAccuracy = tapStats.accuracyScores.reduce((a,b)=>a+b,0) / tapStats.accuracyScores.length;
-    tapStats.bestAccuracy = Math.max(tapStats.bestAccuracy, accuracy);
-    tapStats.worstAccuracy = tapStats.accuracyScores.length === 1 ? accuracy : Math.min(...tapStats.accuracyScores);
-
-    if (diffMs < TAP_SYNC_TOLERANCE_MS){
-      tapFeedback.textContent = `✓ In sync! (${accuracy.toFixed(0)}%)`;
-      tapFeedback.className = "tap-feedback good";
-    } else if (diffMs < TAP_SYNC_TOLERANCE_MS * 2){
-      tapFeedback.textContent = `${diffMs < expectedInterval ? "→ Speed up" : "← Slow down"} (${accuracy.toFixed(0)}%)`;
-      tapFeedback.className = "tap-feedback";
-    } else {
-      tapFeedback.textContent = `${diffMs < expectedInterval ? "→ Speed up more" : "← Slow down more"} (${accuracy.toFixed(0)}%)`;
-      tapFeedback.className = "tap-feedback bad";
-    }
-    tapFeedback.style.display = "block";
-    updateTapStats();
-  }
-
-  function updateTapStats(){
-    const statsEl = document.getElementById("tapStats");
-    if (statsEl && tapStats.totalTaps > 0){
-      statsEl.innerHTML = `
-        <div style="font-size:.75rem;color:var(--text-dim);">
-          Taps: ${tapStats.totalTaps} | Avg: ${tapStats.avgAccuracy.toFixed(0)}% | Best: ${tapStats.bestAccuracy.toFixed(0)}% | Worst: ${tapStats.worstAccuracy.toFixed(0)}%
-        </div>
-      `;
-    }
-  }
-
-  document.addEventListener("keydown", (e)=>{
-    if (tapAlongMode && isPlaying && (e.code === "KeyT" || e.code === "Enter")){
-      e.preventDefault();
-      detectTapSync();
-    }
-  });
-
-  // Test: Mouse click to manually trigger tap feedback (for testing)
-  document.addEventListener("click", (e)=>{
-    if (tapAlongMode && isPlaying && e.target.id !== "playBtn"){
-      detectTableaTap();
-    }
-  });
-
-  // Microphone-based tabla beat detection using ScriptProcessorNode
-  async function startMicDetection(){
-    if (!window.isSecureContext) {
-      const msg = "Microphone input requires a secure context (HTTPS).";
-      console.error(msg);
-      tapFeedback.textContent = msg;
-      tapFeedback.className = "tap-feedback bad";
-      tapFeedback.style.display = "block";
-      return;
-    }
-
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        console.error("getUserMedia not supported");
-        tapFeedback.textContent = "Your browser does not support microphone access.";
-        tapFeedback.className = "tap-feedback bad";
-        tapFeedback.style.display = "block";
-        return;
-      }
-
-      // Request both audio and video (video won't be displayed, but this helps with permissions)
-      micStream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: false
-      });
-      console.log("Microphone stream acquired");
-
-      // Use the existing metronome AudioContext
-      ensureAudio();
-      console.log("Using existing AudioContext:", audioCtx.constructor.name);
-      console.log("AudioContext state:", audioCtx.state);
-
-      // Resume the audio context if it's suspended
-      if (audioCtx.state === 'suspended') {
-        console.log("AudioContext suspended, resuming...");
-        await audioCtx.resume();
-        console.log("AudioContext resumed, state:", audioCtx.state);
-      }
-
-      const source = audioCtx.createMediaStreamSource(micStream);
-      console.log("MediaStream source created successfully");
-
-      audioAnalyser = audioCtx.createAnalyser();
-      audioAnalyser.fftSize = 512;
-      source.connect(audioAnalyser);
-      console.log("Microphone pipeline connected successfully");
-
-      function detectTableaHits(){
-        if (!tapAlongMode || !isPlaying) return;
-
-        let rms = 0;
-        // Ensure audioAnalyser is still valid
-        if (audioAnalyser && micStream?.active) {
-            const timeDomain = new Uint8Array(audioAnalyser.fftSize);
-            audioAnalyser.getByteTimeDomainData(timeDomain);
-            for (let i = 0; i < timeDomain.length; i++){
-                const normalized = (timeDomain[i] - 128) / 128;
-                rms += normalized * normalized;
-            }
-            rms = Math.sqrt(rms / timeDomain.length);
-        } else {
-            // Stop the loop if the stream is gone
-            stopMicDetection();
-            return;
-        }
-
-        const now = performance.now();
-        if (rms > MIC_PEAK_THRESHOLD && now - lastDetectedPeakTime > MIC_PEAK_DEBOUNCE_MS){
-          detectTableaTap();
-          lastDetectedPeakTime = now;
-        }
-        requestAnimationFrame(detectTableaHits);
-      }
-      detectTableaHits();
-      console.log("Microphone listening started");
-    } catch (err) {
-      console.error("Mic error:", err.name, err.message);
-      let message = "Microphone access denied or not supported.";
-      if (err.name === 'NotAllowedError') {
-        message = "Microphone permission was denied. Please allow it in your browser settings.";
-      } else if (err.name === 'NotFoundError') {
-        message = "No microphone was found on your device.";
-      } else if (err.name === 'NotReadableError') {
-        message = "A hardware error occurred. Please try again or restart your browser.";
-      } else if (err.name === 'SecurityError') {
-        message = "Microphone access is blocked by your browser's security settings.";
-      }
-      tapFeedback.textContent = message;
-      tapFeedback.className = "tap-feedback bad";
-      tapFeedback.style.display = "block";
-    }
-  }
-
-  function detectTableaTap(){
-    // Use the AudioContext's clock for an accurate comparison with note schedule times.
-    // performance.now() and audioCtx.currentTime have different origins and are not comparable.
-    const now = audioCtx.currentTime;
-    const expectedInterval = secondsPerBeat() * 1000;
-    const timeSincePlaybackStart = now - playbackStartCtxTime;
-    const beatDurationSec = secondsPerBeat();
-    
-    // Find the closest beat time to the current tap time
-    const offsetFromBeat = timeSincePlaybackStart % beatDurationSec;
-    const timingOffset = offsetFromBeat > beatDurationSec / 2 ? offsetFromBeat - beatDurationSec : offsetFromBeat;
-    const accuracy = Math.max(0, 100 - (Math.abs(timingOffset) / beatDurationSec) * 100);
-
-    tapStats.totalTaps++;
-    tapStats.accuracyScores.push(accuracy);
-    tapStats.avgAccuracy = tapStats.accuracyScores.reduce((a,b)=>a+b,0) / tapStats.accuracyScores.length;
-    tapStats.bestAccuracy = Math.max(tapStats.bestAccuracy, accuracy);
-    tapStats.worstAccuracy = Math.min(...tapStats.accuracyScores);
-
-    const feedbackEl = document.getElementById("tapIndicator");
-    if (feedbackEl) {
-      feedbackEl.classList.add("tap-flash");
-      setTimeout(() => feedbackEl?.classList.remove("tap-flash"), 150);
-    }
-
-    if (Math.abs(timingOffset) < TAP_SYNC_TOLERANCE_MS){
-      tapFeedback.textContent = `✓ Perfect! (${accuracy.toFixed(0)}%)`;
-      tapFeedback.className = "tap-feedback good";
-    } else if (timingOffset > 0){
-      tapFeedback.textContent = `→ Late by ${(timingOffset * 1000).toFixed(0)}ms (${accuracy.toFixed(0)}%)`;
-      tapFeedback.className = "tap-feedback";
-    } else {
-      tapFeedback.textContent = `← Ahead by ${Math.abs(timingOffset * 1000).toFixed(0)}ms (${accuracy.toFixed(0)}%)`;
-      tapFeedback.className = "tap-feedback";
-    }
-    tapFeedback.style.display = "block";
-    updateTapStats();
-  }
-
-  function stopMicDetection(){
-    if (micStream){
-      micStream.getTracks().forEach(t => t.stop());
-      micStream = null;
-      audioAnalyser = null;
-    }
-  }
-
-  // ---------- Practice features setup ----------
-  tapAlongCb.addEventListener("change", (e)=> {
-    tapAlongMode = e.target.checked;
-    tapFeedback.style.display = tapAlongMode && isPlaying ? "block" : "none";
-    tapTimings = [];
-    tapStats = { totalTaps: 0, accuracyScores: [], avgAccuracy: 0, bestAccuracy: 100, worstAccuracy: 0 };
-    const statsEl = document.getElementById("tapStats");
-    if (statsEl) statsEl.innerHTML = "";
-    if (tapAlongMode && isPlaying){
-      startMicDetection();
-    } else {
-      stopMicDetection();
-    }
-  });
-
-  loopModeCb.addEventListener("change", (e)=> {
-    loopMode = e.target.checked;
-    loopControls.style.display = loopMode ? "flex" : "none";
-  });
-
-  loopStartSel.addEventListener("change", (e)=> {
-    loopStart = parseInt(e.target.value, 10);
-    loopEnd = Math.max(loopStart, loopEnd);
-    loopEndSel.value = loopEnd;
-  });
-
-  loopEndSel.addEventListener("change", (e)=> {
-    loopEnd = parseInt(e.target.value, 10);
-    loopStart = Math.min(loopStart, loopEnd);
-    loopStartSel.value = loopStart;
-  });
-
-  tempoRampCb.addEventListener("change", (e)=> {
-    tempoRampMode = e.target.checked;
-    tempoRampControls.style.display = tempoRampMode ? "flex" : "none";
-  });
-
-  rampAmount.addEventListener("change", (e)=> {
-    tempoRampAmount = Math.max(1, parseInt(e.target.value, 10));
-  });
-
-  rampInterval.addEventListener("change", (e)=> {
-    tempoRampInterval = Math.max(1, parseInt(e.target.value, 10));
-  });
-
-  sessionTimerCb.addEventListener("change", (e)=> {
-    sessionTimerMode = e.target.checked;
-    sessionTimerControls.style.display = sessionTimerMode ? "flex" : "none";
-  });
-
-  timerDuration.addEventListener("change", (e)=> {
-    sessionTimerDuration = Math.max(1, parseInt(e.target.value, 10));
   });
 
   // ---------- Tempo controls ----------
@@ -1018,7 +651,6 @@
   soundSelector.querySelector(`input[value="${soundStyle}"]`).checked = true;
   buildTaalSelector();
   buildBeatStrip();
-  updateLoopSelects();
   updateStatsIdle();
   setBpm(bpm);
   setVolume(volume*100);
