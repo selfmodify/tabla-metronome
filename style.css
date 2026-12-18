@@ -54,6 +54,22 @@ html[data-palette="rosewood"][data-theme="light"]{
   --highlight-ring:#fff8e6; --ring-edge:#33171f;
   --glow:#f1dcd8; --dot:#dcc5c1; --dot-text:#4d2933;
 }
+html[data-palette="holi"]{
+  --bg:#1d1033; --bg2:#26153f; --panel:#301c50; --panel-border:#55357f;
+  --gold:#ffc93c; --gold-dim:#a67f45; --gold-deep:#ff9a3c; --on-gold:#2a1238;
+  --terracotta:#d42a78; --teal:#3fd6c8;
+  --text:#fdf3ff; --text-dim:#cbb5e0;
+  --highlight-ring:#ffffff; --ring-edge:#140a25;
+  --glow:#6b1f6e; --dot:#5a3b8c; --dot-text:#f0e2ff;
+}
+html[data-palette="holi"][data-theme="light"]{
+  --bg:#fff3d1; --bg2:#ffe9c2; --panel:#fffdf6; --panel-border:#f5cf8e;
+  --gold:#b8146c; --gold-dim:#d472a6; --gold-deep:#94105f; --on-gold:#ffffff;
+  --terracotta:#bd4a00; --teal:#006d78;
+  --text:#3a1440; --text-dim:#6c4468;
+  --highlight-ring:#ffffff; --ring-edge:#3a1440;
+  --glow:#ffc9de; --dot:#ffcb52; --dot-text:#3a1440;
+}
 html[data-palette="midnight"]{
   --bg:#0e1222; --bg2:#151a2e; --panel:#1b2138; --panel-border:#2e3656;
   --gold:#f2b544; --gold-dim:#8f7340; --gold-deep:#d98e2b; --on-gold:#1a1508;

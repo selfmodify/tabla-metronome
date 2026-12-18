@@ -128,15 +128,22 @@
   const paletteSelect = document.getElementById("paletteSelect");
   function applyPalette(name){
     paletteSelect.value = name;
-    if (!paletteSelect.value) paletteSelect.value = name = "classic"; // unknown saved name
-    localStorage.setItem('tablaPalette', name);
+    if (!paletteSelect.value) paletteSelect.value = name = "rosewood"; // unknown saved name
     document.documentElement.setAttribute('data-palette', name);
   }
   paletteSelect.addEventListener('change', ()=> {
     applyPalette(paletteSelect.value);
+    localStorage.setItem('tablaColourTheme', paletteSelect.value); // only when chosen
     paletteSelect.blur(); // so Space starts and stops
   });
-  applyPalette(localStorage.getItem('tablaPalette') || "classic");
+  // The first version saved "classic" for everyone under another name, chosen
+  // or not, so only the other themes are carried over from it.
+  const oldPalette = localStorage.getItem('tablaPalette');
+  localStorage.removeItem('tablaPalette');
+  if (oldPalette && oldPalette !== "classic" && !localStorage.getItem('tablaColourTheme')){
+    localStorage.setItem('tablaColourTheme', oldPalette);
+  }
+  applyPalette(localStorage.getItem('tablaColourTheme') || "rosewood");
 
   // ---------- Page size ----------
   // Enlarge the whole page (+10%, +25%, +50%, +100%) so it can be read from
