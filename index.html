@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tabla Taal Metronome</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23e0a836'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='60' font-weight='bold' text-anchor='middle' dominant-baseline='central' fill='%231b1512'%3EX%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=2.3.1">
+<link rel="stylesheet" href="style.css?v=2.3.2">
 </head>
 <body>
 <div class="page">
@@ -109,11 +109,11 @@
     <div class="dock-mid">
     <div class="dock-group" title="Tempo">
       <button type="button" class="step-btn" id="dockBpmHalf" title="Half tempo">&divide;2</button>
-      <button type="button" class="step-btn dock-wide" id="dockBpmDown5">&minus;5</button>
+      <button type="button" class="step-btn" id="dockBpmDown5">&minus;5</button>
       <button type="button" class="step-btn" id="dockBpmDown">&minus;</button>
       <label class="dock-value dock-bpm" title="Tempo: type a number"><input type="number" id="dockBpm" min="20" max="300" step="1" inputmode="numeric" aria-label="Tempo in BPM"><span class="dock-unit">BPM</span></label>
       <button type="button" class="step-btn" id="dockBpmUp">&plus;</button>
-      <button type="button" class="step-btn dock-wide" id="dockBpmUp5">&plus;5</button>
+      <button type="button" class="step-btn" id="dockBpmUp5">&plus;5</button>
       <button type="button" class="step-btn" id="dockBpmDouble" title="Double tempo">&times;2</button>
     </div>
     <div class="dock-group" title="Volume">

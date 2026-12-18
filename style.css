@@ -632,13 +632,15 @@ body.kayda-active .beat.current .dot{
   .dock-group{ order:5; }
 }
 @container dock (max-width:620px){
-  .dock-wide{ display:none; }
   .dock-inner{ column-gap:16px; }
   .dock-extra{ display:none; }
 }
 @container dock (max-width:430px){
   .dock-inner{ column-gap:12px; }
   .dock-value{ min-width:48px; }
+  /* Narrower buttons, so all six tempo buttons fit on one row. */
+  .dock-group{ gap:4px; }
+  .dock-group .step-btn{ width:34px; padding:0; }
   .dock-status{ font-size:.8rem; }
   .dock-play{ min-width:84px; padding:9px 16px; }
   .dock-unit{ display:none; }
