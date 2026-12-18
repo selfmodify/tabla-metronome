@@ -202,7 +202,7 @@
   // ---------- Build beat strip ----------
   function buildBeatStrip(){
     const taal = TAALS[currentTaalKey];
-    taalTitle.textContent = taal.name;
+    taalTitle.textContent = ` · ${taal.name}`;
     beatStrip.innerHTML = "";
     beatCircleEls = [];
     let beatIdx = 0;
@@ -1253,16 +1253,19 @@
     return { id, existed: false };
   }
 
+  // library.current is an item's id, or NO_KAYDA when the player has put the
+  // kaydas away for now (they stay saved).
+  const NO_KAYDA = "none";
   function currentItem(){ return library.items.find(it => it.id === library.current) || null; }
 
   function renderPicker(){
     const taalName = k => (k.taalKey && TAALS[k.taalKey] ? TAALS[k.taalKey].name : "");
-    kEls.picker.innerHTML = library.items.map(it => {
+    kEls.picker.innerHTML = `<option value="${NO_KAYDA}">— No kayda —</option>` + library.items.map(it => {
       const t = taalName(it.kayda);
       const title = it.kayda.title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       return `<option value="${it.id}">${title}${t ? " — " + t : ""}</option>`;
     }).join("");
-    kEls.picker.value = library.current || "";
+    kEls.picker.value = currentItem() ? library.current : NO_KAYDA;
     kEls.picker.title = library.items.length > 1
       ? `${library.items.length} saved kaydas — choose one to practise` : "Your saved kayda";
   }
@@ -1299,6 +1302,25 @@
     }
   }
 
+  // "No kayda": stop practising, keeping every saved kayda so one can be
+  // picked again from the dropdown. The metronome keeps playing: only the
+  // kayda is put away. The beat cycle stays compact so the page doesn't jump.
+  function selectNoKayda(){
+    library.current = NO_KAYDA;
+    saveLibrary();
+    kayda = null;
+    kPlan = [];
+    kPending = null;
+    kEndTime = null;
+    kWait = null;
+    kShown = null;
+    kGridKey = "";
+    document.body.classList.add("kayda-active"); // same compact cycle as with a kayda, also after a reload
+    renderPicker();
+    kEls.loaded.classList.add("is-none");
+    showKaydaView("loaded");
+  }
+
   function unloadKayda(){
     if (isPlaying) stopPlayback(false);
     kayda = null;
@@ -1328,6 +1350,7 @@
     const what = tukras ? "tukra" : "variation";
     kEls.sub.textContent = `${taalName}${tempo} · ${n} ${what}${n === 1 ? "" : "s"}`;
     themeBetweenCb.closest("label").hidden = tukras; // no theme in a set of tukras
+    kEls.loaded.classList.remove("is-none");
     document.body.classList.add("kayda-active"); // compact beat cycle
     showKaydaView("loaded");
     renderKaydaIdle();
@@ -1444,7 +1467,8 @@
   kEls.close.addEventListener("click", removeCurrentKayda);
   kEls.picker.addEventListener("change", ()=>{
     setKaydaMsg("");
-    selectKayda(kEls.picker.value, true);
+    if (kEls.picker.value === NO_KAYDA) selectNoKayda();
+    else selectKayda(kEls.picker.value, true);
     kEls.picker.blur(); // so Space goes back to Start/Stop
   });
   for (const input of [kEls.file, kEls.fileAdd]){
@@ -1483,6 +1507,7 @@
 
   function restoreKayda(){
     loadLibrary();
+    if (library.current === NO_KAYDA && library.items.length){ selectNoKayda(); return; }
     const item = currentItem() || library.items[0];
     if (item){
       library.current = item.id;

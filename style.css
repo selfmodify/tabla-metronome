@@ -363,9 +363,11 @@ header h1{
   color:var(--text-dim);
   padding-left:2px;
 }
-/* The taal's name labels the panel only when it is folded. */
-.panel > #taalTitle{ display:none; text-align:center; }
-.panel.folded > #taalTitle{ display:block; }
+/* The taal's name joins the heading only when the panel is folded
+   (open, the Taal dropdown already shows it). */
+#taalTitle{ display:none; }
+.panel.folded #taalTitle{ display:inline; }
+.panel > h2{ text-align:center; }
 .beat-toolbar .sound-selector{ margin:0; }
 /* Tempo presets: a segmented control, boxed like the sound choice. */
 .beat-toolbar .tempo-presets{
@@ -490,6 +492,10 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 .kayda-actions{ display:flex; gap:6px; }
 .kayda-option{ display:inline-flex; align-items:center; gap:8px; font-size:.85rem; cursor:pointer; }
 .kayda-option[hidden]{ display:none; }
+/* "No kayda" chosen: only the dropdown and the add buttons remain. */
+.kayda-none-hint{ display:none; margin:12px 0 0; }
+#kaydaLoaded.is-none .kayda-none-hint{ display:block; }
+#kaydaLoaded.is-none :is(.kayda-meta, .kayda-nav, .kayda-status, .kayda-grid, #kaydaEdit, #kaydaClose){ display:none; }
 .kayda-option input{ width:16px; height:16px; cursor:pointer; accent-color:var(--gold); }
 .kayda-actions .step-btn{ height:32px; font-size:.85rem; }
 
