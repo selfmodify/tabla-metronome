@@ -997,7 +997,7 @@
       rep.type = "button";
       rep.className = "kayda-chip repeat";
       rep.classList.toggle("on", repeatOn);
-      rep.textContent = `🔁 Repeat section: ${repeatOn ? "on" : "off"}`;
+      rep.innerHTML = `🔁 Repeat section: <span class="state">${repeatOn ? "on" : "off"}</span>`;
       rep.title = repeatOn ? "Stop repeating and go on from this section" : "Keep repeating the chosen section";
       rep.addEventListener("click", ()=>{ rep.blur(); setRepeat(!repeatOn); });
       kEls.nav.appendChild(rep);
@@ -1010,7 +1010,8 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = "kayda-chip";
-      b.textContent = (i === repeatSec ? "🔁 " : "") + shortName(s);
+      b.textContent = shortName(s);
+      b.classList.toggle("repeating", i === repeatSec);
       b.title = `${s.name} — ${s.beats.length} beats`;
       if (i === activeSec && !kFinished) b.classList.add("active");
       if (i === pendingSec) b.classList.add("pending");

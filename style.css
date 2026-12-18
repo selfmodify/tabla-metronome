@@ -395,20 +395,26 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
   border:1px solid var(--panel-border);
   color:var(--text-dim);
   border-radius:999px;
-  padding:5px 14px;
+  padding:0 14px;
+  height:32px;
   font-size:.85rem;
   cursor:pointer;
+  position:relative;
 }
+/* Chip states change only colours and the corner badge, never the size, so
+   the row stays put. */
 .kayda-chip:hover{ border-color:var(--gold-dim); color:var(--text); }
-.kayda-chip.active{ background:var(--gold); border-color:var(--gold); color:#241c17; font-weight:700; }
+.kayda-chip.active{ background:var(--gold); border-color:var(--gold); color:#241c17; }
 .kayda-chip.pending{ border:1px dashed var(--gold); color:var(--gold); }
 .kayda-chip.restart, .kayda-chip.repeat{ color:var(--text); }
-.kayda-chip.repeat.on{ border-color:var(--gold); color:var(--gold); font-weight:700; }
+.kayda-chip.repeat.on{ border-color:var(--gold); color:var(--gold); }
+.kayda-chip.repeat .state{ display:inline-block; width:1.5em; text-align:left; }
+.kayda-chip.repeating::after{ content:"🔁"; position:absolute; top:-8px; right:-4px; font-size:.8rem; line-height:1; }
 .kayda-nav-break{ flex-basis:100%; height:0; } /* sections start on their own row */
 
 /* Reads as the heading of the grid below it. */
-.kayda-status{ font-size:.95rem; margin-bottom:14px; min-height:1.4em; }
-.kayda-status b{ color:var(--gold); font-size:1.05rem; }
+.kayda-status{ font-size:.95rem; line-height:1.5rem; margin-bottom:14px; min-height:1.5rem; }
+.kayda-status b{ color:var(--gold); font-size:1.05rem; line-height:1; }
 .kayda-status .dim{ color:var(--text-dim); }
 
 .kayda-grid{
@@ -504,6 +510,7 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
   .tempo-presets{ display:flex; }
   .tempo-presets .preset-btn{ flex:1 1 0; padding:0 2px; font-size:.78rem; }
   .kayda-cell{ font-size:.68rem; padding-left:2px; padding-right:2px; }
+  .kayda-status{ min-height:3rem; } /* room for two lines, so the bols don't move */
 }
 /* Small phones (360px): slimmer margins and gaps so four bols such as
    "DhaSGheGhe" still fit a row without breaking. */
