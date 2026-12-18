@@ -12,6 +12,11 @@
   --danger:#c1442d;
   --highlight-ring: #fffbe8;
   --ring-edge: #14100d; /* dark edges either side of the highlight ring */
+  --glow:#33261d;     /* top of the page background */
+  --dot:#4a3d33;      /* plain beats */
+  --dot-text:#d8cabb;
+  --gold-deep:#b5821f; /* darker end of the Start button */
+  --on-gold:#241c17;  /* text on gold */
   --radius:14px;
 }
 html[data-theme="light"]{
@@ -19,11 +24,67 @@ html[data-theme="light"]{
   --bg2:#e8e4df;
   --panel:#faf8f5;
   --panel-border:#e0d9cf;
-  --gold:#d4a537;
+  --gold:#8a5e00;
   --gold-dim:#a67c2a;
-  --terracotta:#b8562b;
+  --terracotta:#b04e24;
+  --teal:#1f6f64;
   --text:#2b2522;
   --text-dim:#5a4c42;
+  --glow:#e9e2d8;
+  --dot:#cfc6bb;
+  --dot-text:#4a3d33;
+  --gold-deep:#724d00;
+  --on-gold:#ffffff;
+}
+/* Colour themes, chosen in the header (data-palette); Classic is the set
+   above. Each has a dark and a light version and must define every colour. */
+html[data-palette="rosewood"]{
+  --bg:#1a0f14; --bg2:#24151c; --panel:#2d1b23; --panel-border:#4a2d39;
+  --gold:#e9b65a; --gold-dim:#94733f; --gold-deep:#c98a38; --on-gold:#231308;
+  --terracotta:#c24a35; --teal:#58ad8d;
+  --text:#f7ebe6; --text-dim:#c6a9ab;
+  --highlight-ring:#fff8e6; --ring-edge:#12090d;
+  --glow:#4a2030; --dot:#543643; --dot-text:#e8d3d3;
+}
+html[data-palette="rosewood"][data-theme="light"]{
+  --bg:#f8f1ee; --bg2:#f0e4e0; --panel:#fffaf7; --panel-border:#e2cdc8;
+  --gold:#8f2f46; --gold-dim:#b07a80; --gold-deep:#74233a; --on-gold:#ffffff;
+  --terracotta:#b04e24; --teal:#216b53;
+  --text:#33171f; --text-dim:#704e56;
+  --highlight-ring:#fff8e6; --ring-edge:#33171f;
+  --glow:#f1dcd8; --dot:#dcc5c1; --dot-text:#4d2933;
+}
+html[data-palette="midnight"]{
+  --bg:#0e1222; --bg2:#151a2e; --panel:#1b2138; --panel-border:#2e3656;
+  --gold:#f2b544; --gold-dim:#8f7340; --gold-deep:#d98e2b; --on-gold:#1a1508;
+  --terracotta:#c4502f; --teal:#4fb8ac;
+  --text:#eef0f8; --text-dim:#a9b0cc;
+  --highlight-ring:#fffdf2; --ring-edge:#090c18;
+  --glow:#26305a; --dot:#343d60; --dot-text:#d5daee;
+}
+html[data-palette="midnight"][data-theme="light"]{
+  --bg:#eef0f7; --bg2:#e3e7f2; --panel:#fafbff; --panel-border:#cbd2e6;
+  --gold:#8a5400; --gold-dim:#a9894f; --gold-deep:#704300; --on-gold:#ffffff;
+  --terracotta:#b04624; --teal:#1a6e64;
+  --text:#1b2140; --text-dim:#4f587a;
+  --highlight-ring:#fffdf2; --ring-edge:#1b2140;
+  --glow:#dbe1f4; --dot:#c3cae0; --dot-text:#2c3560;
+}
+html[data-palette="charcoal"]{
+  --bg:#111314; --bg2:#191c1d; --panel:#1f2324; --panel-border:#343a3b;
+  --gold:#ffb02e; --gold-dim:#8c6f3c; --gold-deep:#e78f12; --on-gold:#1c1404;
+  --terracotta:#c4502f; --teal:#45b8a5;
+  --text:#f3f4f2; --text-dim:#a9b1b0;
+  --highlight-ring:#ffffff; --ring-edge:#0a0b0c;
+  --glow:#23292a; --dot:#3b4243; --dot-text:#dde2e1;
+}
+html[data-palette="charcoal"][data-theme="light"]{
+  --bg:#f3f4f3; --bg2:#e8ebea; --panel:#ffffff; --panel-border:#d2d8d6;
+  --gold:#8a5000; --gold-dim:#a38c62; --gold-deep:#704100; --on-gold:#ffffff;
+  --terracotta:#b04624; --teal:#116d60;
+  --text:#1b2020; --text-dim:#505a59;
+  --highlight-ring:#ffffff; --ring-edge:#1b2020;
+  --glow:#e6eae8; --dot:#c8cfcd; --dot-text:#2b3332;
 }
 *{box-sizing:border-box;}
 html{
@@ -33,7 +94,7 @@ html{
 html,body{
   margin:0;
   min-height:100%;
-  background:radial-gradient(circle at 50% -10%, #33261d 0%, var(--bg) 55%);
+  background:radial-gradient(circle at 50% -10%, var(--glow) 0%, var(--bg) 55%);
   color:var(--text);
   font-family:"Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
 }
@@ -83,6 +144,7 @@ header h1{
 }
 .theme-toggle:hover{ border-color:var(--gold-dim); }
 .header-actions{ display:flex; gap:8px; }
+.palette-select{ width:auto; padding:0 6px; font:inherit; font-size:.85rem; font-weight:600; }
 .zoom-toggle{ width:auto; min-width:52px; padding:0 8px; font-size:.85rem; font-weight:600; }
 .panel{
   background:var(--panel);
@@ -140,15 +202,15 @@ header h1{
   justify-content:center;
   font-size:.975rem;
   font-weight:700;
-  color:#1b1512;
-  background:#5a4c3f;
+  color:var(--on-gold);
+  background:var(--dot);
   border:2px solid transparent;
   transition:transform .06s ease-out, box-shadow .1s;
 }
 .dot.sam{ background:var(--gold); }
 .dot.tali{ background:var(--terracotta); color:#fff; }
 .dot.khali{ background:transparent; border-color:var(--teal); color:var(--teal); }
-.dot.plain{ background:#4a3d33; color:#d8cabb; }
+.dot.plain{ background:var(--dot); color:var(--dot-text); }
 /* Current beat: a light ring sandwiched between dark edges (the border on
    the outside, a thin inset line on the inside) so it stands out on every
    dot colour and in both themes — a light ring alone vanishes on the light
@@ -159,7 +221,7 @@ header h1{
   --current-ring: inset 0 0 0 4.5px var(--highlight-ring), inset 0 0 0 7px var(--ring-edge);
   border-width:3px;
   border-color:var(--ring-edge);
-  box-shadow:var(--current-ring), 0 0 12px rgba(224, 168, 54, 0.4);
+  box-shadow:var(--current-ring), 0 0 12px color-mix(in srgb, var(--gold) 40%, transparent);
 }
 /* Last beat of the cycle: dashed ring marks the turnaround into sam */
 .beat.cycle-end .dot{
@@ -168,7 +230,7 @@ header h1{
 }
 .beat.cycle-end.current .dot{
   outline-color:var(--gold);
-  box-shadow:var(--current-ring), 0 0 16px rgba(224, 168, 54, 0.7);
+  box-shadow:var(--current-ring), 0 0 16px color-mix(in srgb, var(--gold) 70%, transparent);
 }
 .beat .bol{
   font-size:1.02rem;
@@ -315,15 +377,15 @@ header h1{
 }
 
 .play-btn{
-  background:linear-gradient(135deg,var(--gold),#b5821f);
-  color:#241c17;
+  background:linear-gradient(135deg,var(--gold),var(--gold-deep));
+  color:var(--on-gold);
   border:none;
   font-weight:700;
   font-size:.95rem;
   padding:9px 30px;
   border-radius:999px;
   cursor:pointer;
-  box-shadow:0 4px 14px rgba(224,168,54,.25);
+  box-shadow:0 4px 14px color-mix(in srgb, var(--gold) 25%, transparent);
   transition:transform .08s;
 }
 .play-btn:active{ transform:scale(.97); }
@@ -404,7 +466,7 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 /* Chip states change only colours and the corner badge, never the size, so
    the row stays put. */
 .kayda-chip:hover{ border-color:var(--gold-dim); color:var(--text); }
-.kayda-chip.active{ background:var(--gold); border-color:var(--gold); color:#241c17; }
+.kayda-chip.active{ background:var(--gold); border-color:var(--gold); color:var(--on-gold); }
 .kayda-chip.pending{ border:1px dashed var(--gold); color:var(--gold); }
 .kayda-chip.restart, .kayda-chip.repeat{ color:var(--text); }
 .kayda-chip.repeat.on{ border-color:var(--gold); color:var(--gold); }
@@ -459,15 +521,15 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 .kayda-cell.current{
   background:var(--gold);
   border-color:var(--ring-edge);
-  color:#241c17;
+  color:var(--on-gold);
   /* Heavier-looking text without font-weight: bold glyphs are wider, so
      long bols (DhaSGheGhe) wrapped and the row jumped in height. A thin
      stroke thickens the letters without changing the layout. */
   -webkit-text-stroke:.4px currentColor;
   opacity:1;
-  box-shadow:0 0 10px rgba(224,168,54,.5);
+  box-shadow:0 0 10px color-mix(in srgb, var(--gold) 50%, transparent);
 }
-.kayda-cell.current b, .kayda-cell.current .mark{ color:#241c17; }
+.kayda-cell.current b, .kayda-cell.current .mark{ color:var(--on-gold); }
 
 .kayda-problems{ margin:0 0 10px; padding:8px 8px 8px 26px; border-radius:8px; font-size:.82rem;
   background:var(--bg2); border:1px solid var(--danger); color:var(--text); }
@@ -502,6 +564,9 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 }
 /* ---------- Phones ---------- */
 @container (max-width: 600px){
+  /* Title on its own line, above the page controls. */
+  header{ flex-wrap:wrap; justify-content:center; gap:10px; }
+  header .header-content{ flex-basis:100%; }
   /* Toolbar: each control gets the full width. */
   .beat-toolbar{ padding:0; }
   .beat-toolbar > *{ flex:1 1 100%; }

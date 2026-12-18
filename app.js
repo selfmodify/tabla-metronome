@@ -124,6 +124,20 @@
     applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
   });
 
+  // Colour theme: works with either light or dark. The colours are in style.css.
+  const paletteSelect = document.getElementById("paletteSelect");
+  function applyPalette(name){
+    paletteSelect.value = name;
+    if (!paletteSelect.value) paletteSelect.value = name = "classic"; // unknown saved name
+    localStorage.setItem('tablaPalette', name);
+    document.documentElement.setAttribute('data-palette', name);
+  }
+  paletteSelect.addEventListener('change', ()=> {
+    applyPalette(paletteSelect.value);
+    paletteSelect.blur(); // so Space starts and stops
+  });
+  applyPalette(localStorage.getItem('tablaPalette') || "classic");
+
   // ---------- Page size ----------
   // Enlarge the whole page (+10%, +25%, +50%, +100%) so it can be read from
   // the drum, a few feet from the screen. Zooming the root element reflows
