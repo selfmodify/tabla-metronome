@@ -665,6 +665,7 @@
   const themeBetweenCb = document.getElementById("kaydaThemeBetween");
   themeBetweenCb.checked = themeBetween;
   themeBetweenCb.addEventListener("change", ()=> setThemeBetween(themeBetweenCb.checked));
+  let repeatOn = localStorage.getItem("tablaKaydaRepeat") === "true"; // loop the chosen section
 
   function cycleLen(){ return beatTable.length; }
   // Beats per grid row: half a Teentaal cycle (8) normally; on narrow
@@ -730,14 +731,14 @@
   function isTukraSet(k){
     return !!k && k.sections.length > 0 && k.sections.every(s => s.type === "piece");
   }
-  function tukraPlan(sec){
-    const plan = [{ sec, label: kayda.sections[sec].name }];
+  function loopPlan(sec, ord){
+    const plan = [{ sec, ord, label: kayda.sections[sec].name }];
     plan.loop = true;
     return plan;
   }
 
   function buildPlan(){
-    if (isTukraSet(kayda)) return tukraPlan(kPlan && kPlan.loop ? kPlan[0].sec : 0);
+    if (isTukraSet(kayda)) return loopPlan(kPlan && kPlan.loop ? kPlan[0].sec : 0);
     const secs = kayda.sections;
     const theme = Math.max(0, secs.findIndex(s => s.type === "theme"));
     const variations = secs.map((s, i) => i)
@@ -764,7 +765,7 @@
     localStorage.setItem("tablaKaydaThemeBetween", on);
     if (!kayda) return;
     const cur = kPlan[kPos.step];
-    if (cur && cur.ord !== undefined){
+    if (cur && cur.ord !== undefined && !kPlan.loop){
       // kPos is the next beat to schedule: past beat 0 means this step has
       // begun and must finish; at beat 0 it hasn't, so it may be dropped.
       const keepCurrent = kPos.beat > 0;
@@ -772,7 +773,7 @@
       kPlan = kPlan.slice(0, keepCurrent ? kPos.step + 1 : kPos.step).concat(tail);
       if (kPos.step >= kPlan.length) kPos = { step: kPlan.length, beat: 0 };
     }
-    if (kPending) kPending = jumpTarget(kPending.plan[kPending.step].sec);
+    if (kPending) kPending = applyRepeat(kPending.plan, kPending.step);
     if (isPlaying){
       renderKaydaStatus(kShown);
       renderKaydaNav(kShown);
@@ -781,15 +782,74 @@
     }
   }
 
+  // The plan for a step under the current "Repeat section" setting: the
+  // section on a loop, or its place in the practice order. The loop keeps the
+  // step's `ord`, so turning repeat off carries on from the same place.
+  // `began`: the section has been playing, so a looped theme counts as its
+  // second time through and the first variation comes next.
+  function applyRepeat(plan, step, began){
+    const { sec, ord, label } = plan[step];
+    if (repeatOn || isTukraSet(kayda)) return { plan: loopPlan(sec, ord), step: 0 };
+    if (ord === undefined) return { plan: [{ sec, label }], step: 0 };
+    const at = began && ord === 0 ? 1 : ord;
+    const full = buildPlan();
+    const i = full.findIndex(p => p.ord === at);
+    if (i >= 0) return { plan: full, step: i };
+    // An in-between theme that the order no longer includes: finish it first.
+    return { plan: [{ sec, ord, label }].concat(full.filter(p => p.ord > at)), step: 0 };
+  }
+
+  // Turn "Repeat section" on or off without interrupting what is playing.
+  function setRepeat(on){
+    repeatOn = on;
+    localStorage.setItem("tablaKaydaRepeat", on);
+    if (!kayda) return;
+    if (!isPlaying){
+      const t = applyRepeat(kPlan, kPos.step);
+      kPlan = t.plan;
+      kPos = { step: t.step, beat: 0 };
+      kFinished = false;
+      renderKaydaIdle();
+      return;
+    }
+    if (kPending) kPending = applyRepeat(kPending.plan, kPending.step);
+    else repeatInPlace();
+    renderKaydaStatus(kShown);
+    renderKaydaNav(kShown);
+  }
+
+  function repeatInPlace(){
+    // Beats are scheduled slightly ahead. At beat 0 the section on screen has
+    // been scheduled to its end, and that is the one to repeat or go on from.
+    const queued = beatQueue.length ? beatQueue[beatQueue.length - 1].k : null;
+    const last = kStarted && kPos.beat === 0 ? (queued || kShown) : null;
+    const old = last ? { plan: last.plan, step: last.step } : { plan: kPlan, step: kPos.step };
+    const t = applyRepeat(old.plan, old.step, kStarted);
+    const sec = t.plan[t.step].sec;
+    kPlan = t.plan;
+    if (last){
+      kPos = { step: t.plan.loop ? 0 : t.step + 1, beat: 0 };
+      const done = kPos.step >= kPlan.length;
+      kEndTime = done ? nextNoteTime : null;
+      kWait = !done && currentBeatNumber !== 0 ? { step: t.step, sec, plan: t.plan } : null;
+    } else {
+      kPos = { step: t.step, beat: kPos.beat };
+    }
+    // Beats on screen or about to be shown now belong to the new plan.
+    const move = k => (k && k.plan === old.plan && k.step === old.step) ? { ...k, plan: t.plan, step: t.step } : k;
+    beatQueue.forEach(q => { q.k = move(q.k); });
+    kShown = move(kShown);
+  }
+
   // Where a jump to section `sec` lands: its place in the practice order, or
   // (for extra sections such as a second tihai) a one-off plan that plays it
   // and stops. The theme jumps back to the very start.
   function jumpTarget(sec){
-    if (isTukraSet(kayda)) return { plan: tukraPlan(sec), step: 0 };
+    if (isTukraSet(kayda)) return { plan: loopPlan(sec), step: 0 };
     const plan = buildPlan();
     const step = plan.findIndex(p => p.sec === sec);
-    if (step >= 0) return { plan, step };
-    return { plan: [{ sec, label: kayda.sections[sec].name }], step: 0 };
+    if (step >= 0) return applyRepeat(plan, step);
+    return applyRepeat([{ sec, label: kayda.sections[sec].name }], 0);
   }
 
   function nextKaydaBeat(beatNumber, time){
@@ -801,9 +861,10 @@
       if (kPending && kPos.beat === 0){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
       kStarted = true;
     }
-    if (!kStarted || kPos.step >= kPlan.length) return null;
+    if (!kStarted) return null;
     // Theka between a landing and the next sam: the piece stays on screen.
     if (kWait) return { step: kWait.step, sec: kWait.sec, plan: kWait.plan, beat: kayda.sections[kWait.sec].beats.length, rest: true };
+    if (kPos.step >= kPlan.length) return null;
     const step = kPlan[kPos.step];
     const k = { step: kPos.step, sec: step.sec, beat: kPos.beat, plan: kPlan };
     kPos.beat++;
@@ -811,7 +872,8 @@
       let next = kPos.step + 1;
       if (next >= kPlan.length && kPlan.loop) next = 0;
       kPos = { step: next, beat: 0 };
-      if (next >= kPlan.length) kEndTime = time + secondsPerBeat() * 0.9;
+      // A queued switch keeps the theka going past the last section.
+      if (next >= kPlan.length && !kPending) kEndTime = time + secondsPerBeat() * 0.9;
       // Ended part-way into a cycle (a landing on sam): wait for the next sam.
       else if ((beatNumber + 1) % cycleLen() !== 0) kWait = { step: k.step, sec: k.sec, plan: kPlan };
     }
@@ -838,13 +900,19 @@
     if (kPending){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
     else if (kShown){ kPlan = kShown.plan; kPos = { step: kShown.step, beat: 0 }; }
     else kPos = { step: kPos.step, beat: 0 };
+    // Stopped just as a repeat change was taking effect: keep to the setting.
+    if (!isTukraSet(kayda) && kPlan[kPos.step] && !!kPlan.loop !== repeatOn){
+      const t = applyRepeat(kPlan, kPos.step);
+      kPlan = t.plan;
+      kPos = { step: t.step, beat: 0 };
+    }
     kShown = null;
     renderKaydaIdle();
   }
 
   function finishKayda(){
     stopPlayback(false);
-    kPlan = buildPlan();
+    kPlan = applyRepeat(buildPlan(), 0).plan;
     kPos = { step: 0, beat: 0 };
     kFinished = true;
     renderKaydaIdle();
@@ -925,21 +993,39 @@
     restart.className = "kayda-chip restart";
     restart.textContent = "⟲ Restart";
     const tukras = isTukraSet(kayda);
-    restart.title = tukras ? "Start this tukra again" : "Back to the start (theme twice)";
+    restart.title = tukras ? "Start this tukra again"
+      : repeatOn ? "Start this section again" : "Back to the start (theme twice)";
     restart.addEventListener("click", ()=>{
       restart.blur();
-      requestJump(tukras ? jumpTarget(activeSec !== undefined ? activeSec : 0) : { plan: buildPlan(), step: 0 });
+      requestJump(kPlan.loop ? { plan: loopPlan(kPlan[0].sec, kPlan[0].ord), step: 0 } : applyRepeat(buildPlan(), 0));
     });
     kEls.nav.appendChild(restart);
+    if (!tukras){ // tukras always repeat
+      const rep = document.createElement("button");
+      rep.type = "button";
+      rep.className = "kayda-chip repeat";
+      rep.classList.toggle("on", repeatOn);
+      rep.textContent = `🔁 Repeat section: ${repeatOn ? "on" : "off"}`;
+      rep.title = repeatOn ? "Stop repeating and go on from this section" : "Keep repeating the chosen section";
+      rep.addEventListener("click", ()=>{ rep.blur(); setRepeat(!repeatOn); });
+      kEls.nav.appendChild(rep);
+      const brk = document.createElement("div");
+      brk.className = "kayda-nav-break";
+      kEls.nav.appendChild(brk);
+    }
+    const repeatSec = repeatOn && !tukras ? (pendingSec !== null ? pendingSec : activeSec) : null;
     kayda.sections.forEach((s, i) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "kayda-chip";
-      b.textContent = shortName(s);
+      b.textContent = (i === repeatSec ? "🔁 " : "") + shortName(s);
       b.title = `${s.name} — ${s.beats.length} beats`;
       if (i === activeSec && !kFinished) b.classList.add("active");
       if (i === pendingSec) b.classList.add("pending");
-      b.addEventListener("click", ()=>{ b.blur(); requestJump(jumpTarget(i)); });
+      b.addEventListener("click", ()=>{
+        b.blur();
+        requestJump(jumpTarget(i));
+      });
       kEls.nav.appendChild(b);
     });
   }
@@ -953,7 +1039,8 @@
     } else if (k && k.rest){
       html = `<b>${k.plan[k.step].label}</b> <span class="dim">· theka, then ${k.plan.loop ? "again" : nextOf(k.plan, k.step)} on sam</span>`;
     } else if (k && k.plan.loop){
-      html = `<b>${k.plan[k.step].label}</b> <span class="dim">· repeats after the theka — pick another tukra to switch</span>`;
+      const hint = isTukraSet(kayda) ? "repeats after the theka — pick another tukra to switch" : "repeating — turn off Repeat section to go on";
+      html = `<b>${k.plan[k.step].label}</b> <span class="dim">· ${hint}</span>`;
     } else if (k){
       html = `<b>${k.plan[k.step].label}</b> <span class="dim">· next: ${nextOf(k.plan, k.step)}</span>`;
     } else if (isPlaying){
@@ -1136,7 +1223,7 @@
     if (k.taalKey && TAALS[k.taalKey] && k.taalKey !== currentTaalKey) selectTaal(k.taalKey);
     if (setTempo && k.tempo) setBpm((k.tempo.min + k.tempo.max) / 2);
     kPlan = []; // the previous item's plan must not carry over
-    kPlan = buildPlan();
+    kPlan = applyRepeat(buildPlan(), 0).plan;
     kPos = { step: 0, beat: 0 };
     kPending = null;
     kFinished = false;

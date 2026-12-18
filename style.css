@@ -432,7 +432,9 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 .kayda-chip:hover{ border-color:var(--gold-dim); color:var(--text); }
 .kayda-chip.active{ background:var(--gold); border-color:var(--gold); color:#241c17; font-weight:700; }
 .kayda-chip.pending{ border:1px dashed var(--gold); color:var(--gold); }
-.kayda-chip.restart{ color:var(--text); }
+.kayda-chip.restart, .kayda-chip.repeat{ color:var(--text); }
+.kayda-chip.repeat.on{ border-color:var(--gold); color:var(--gold); font-weight:700; }
+.kayda-nav-break{ flex-basis:100%; height:0; } /* sections start on their own row */
 
 /* Reads as the heading of the grid below it. */
 .kayda-status{ font-size:.95rem; margin-bottom:14px; min-height:1.4em; }
