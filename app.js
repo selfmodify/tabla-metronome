@@ -511,14 +511,15 @@
     return Math.max(0, beatTable.length - 1 - LEAD_IN_FROM_END);
   }
 
-  function startPlayback(){
+  // `at`: audio time of the first beat, if it should not be right away.
+  function startPlayback(at = 0){
     ensureAudio();
     if (isLoading) return;
     audioCtx.resume();
     isPlaying = true;
     currentBeatNumber = leadInStartBeat();
     beatQueue = [];
-    nextNoteTime = audioCtx.currentTime + 0.06;
+    nextNoteTime = Math.max(at, audioCtx.currentTime + 0.06);
     playbackStartCtxTime = audioCtx.currentTime;
     elapsedAccum = 0;
     resetKaydaRun();
@@ -989,7 +990,13 @@
       : repeatOn ? "Start this section again" : "Back to the start (theme twice)";
     restart.addEventListener("click", ()=>{
       restart.blur();
+      // Restarts at once: the lead-in, then the beginning on sam. The lead-in
+      // starts on the next beat, since a beat may already be scheduled.
+      const wasPlaying = isPlaying;
+      const nextBeat = nextNoteTime;
+      if (wasPlaying) stopPlayback(false);
       requestJump(kPlan.loop ? { plan: loopPlan(kPlan[0].sec, kPlan[0].ord), step: 0 } : applyRepeat(buildPlan(), 0));
+      if (wasPlaying) startPlayback(nextBeat);
     });
     kEls.nav.appendChild(restart);
     if (!tukras){ // tukras always repeat
