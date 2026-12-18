@@ -7,12 +7,13 @@ A web-based metronome for practicing Indian classical percussion (tabla) taals. 
 - **7 Authentic Taals**: Teentaal, Ektaal, Jhaptaal, Rupak, Dadra, Kehrawa, Bhajani
 - **Visual Beat Display**: 2×8 grid showing each beat with theka syllables (bols)
 - **Beat Marking**: Sam (gold), Tali (orange), Khali (teal) automatically highlighted
-- **Tempo Control**: 20–300 BPM with slider, ±1 buttons, and tap-tempo
-- **Volume Control**: Synthesized clicks (no audio files needed)
+- **Tempo Control**: 20–300 BPM with ÷2 / ×2, ±1 and ±5 buttons, Vilambit / Madhya / Dhrut presets, or tap the BPM to type a tempo
+- **Volume Control**: ±5 steps and mute; tabla samples, synthesized clicks or manjira
 - **Stats**: Beat counter, vibhag counter, elapsed time in hh:mm:ss
 - **Sound Profiles**: Choose from 'Default', 'Bright', 'Mellow', or 'Melodic' sound characteristics.
 - **Lead-in**: Playback starts a few beats before sam (beat 13 in Teentaal) so you have time to get ready and come in on sam
-- **Kayda Practice**: Drop a kayda PDF on the page (or type the bols in). The taal, tempo, theme, variations and tihais are read from it, and the bols are shown as a grid that follows the beat while the theka plays. Practice runs the theme twice, then each variation followed by the theme, then the tihai, and stops. Jump to any section or restart at any time; the change happens on the next sam. If the PDF's layout isn't recognised cleanly, an editor opens so you can check and correct the bols first. The PDF is read in the browser and never uploaded.
+- **Kayda Practice**: Drop a kayda PDF on the page (or type the bols in). The taal, tempo, theme, variations and tihais are read from it, and the bols are shown as a grid that follows the beat while the theka plays. Practice runs the theme twice, then each variation followed by the theme (untick "Theme between variations" to go straight from one variation to the next), then the tihai, and stops. Jump to any section or restart at any time; the change happens on the next sam. If the PDF's layout isn't recognised cleanly, an editor opens so you can check and correct the bols first. Every kayda you add is saved in the browser (local storage — only the bols, not the PDF), so you can switch between them from the dropdown, edit them, or remove them. The PDF is read in the browser and never uploaded.
+- **Layout**: A control bar at the bottom of the screen holds Start/Stop, tempo, volume and the current section. The taal, sound and tempo presets sit in the Beat Cycle panel. Each panel can be folded, and the beat cycle turns compact while a kayda is loaded.
 - **Keyboard Shortcuts**: Space bar to start/stop, M to mute/unmute
 
 ## Try It

@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tabla Taal Metronome</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23e0a836'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='60' font-weight='bold' text-anchor='middle' dominant-baseline='central' fill='%231b1512'%3EX%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=1.4.2">
+<link rel="stylesheet" href="style.css?v=2.0.4">
 </head>
 <body>
+<div class="page">
 <div class="app">
   <header>
     <div class="header-content">
@@ -20,64 +21,27 @@
     </div>
   </header>
 
-  <section class="panel">
-    <div class="controls-grid">
-      <div class="main-controls">
-        <div class="control">
-          <label>Tempo <b id="bpmLabel">80 BPM</b></label>
-          <div class="row">
-            <button class="step-btn" id="bpmHalf">&divide;2</button>
-            <button class="step-btn" id="bpmDown5">&minus;5</button>
-            <button class="step-btn" id="bpmDown">&minus;</button>
-            <input type="range" id="bpmSlider" min="20" max="300" value="80">
-            <button class="step-btn" id="bpmUp">&plus;</button>
-            <button class="step-btn" id="bpmUp5">&plus;5</button>
-            <button class="step-btn" id="bpmDouble">&times;2</button>
-          </div>
-        </div>
-        <div class="control">
-          <label>Volume <b id="volLabel">80%</b></label>
-          <div class="row">
-            <button class="step-btn" id="volDown">&minus;5</button>
-            <input type="range" id="volSlider" min="0" max="100" value="80">
-            <button class="step-btn" id="volUp">&plus;5</button>
-            <button class="step-btn mute-btn" id="muteBtn" title="Mute (M)" aria-label="Mute" aria-pressed="false">🔊</button>
-          </div>
-        </div>
-      </div>
-      <div class="preset-controls">
-        <select id="taalSelector" class="taal-selector"></select>
-        <button class="preset-btn" data-bpm="60">Vilambit (60)</button>
-        <button class="preset-btn" data-bpm="120">Madhya (120)</button>
-        <button class="preset-btn" data-bpm="240">Dhrut (240)</button>
-        <div class="transport">
-          <button class="play-btn" id="playBtn">Start</button>
-        </div>
+  <section class="panel" data-panel="beats">
+    <div class="panel-head beat-head">
+      <h2 id="taalTitle">Beat Cycle</h2>
+      <div class="beat-stats" aria-live="off">
+        <span>Beat <b class="beat-num" id="beatCount">&mdash; / &mdash;</b></span>
+        <span>Vibhag <b id="vibhagCount">&mdash;</b></span>
+        <span title="Elapsed time"><b id="elapsedTime">00:00:00</b></span>
       </div>
     </div>
-  </section>
-
-  <section class="panel">
-    <h2 id="taalTitle">Beat Cycle</h2>
-    <div class="beat-cycle-header-row">
+    <button type="button" class="panel-toggle" aria-expanded="true" title="Fold this panel">&#9662;</button>
+    <div class="beat-toolbar">
+      <select id="taalSelector" class="taal-selector" title="Taal"></select>
       <fieldset id="soundSelector" class="sound-selector" title="Sound style">
         <label><input type="radio" name="soundStyle" value="tabla" checked> Tabla</label>
         <label><input type="radio" name="soundStyle" value="click"> Synth Click</label>
         <label><input type="radio" name="soundStyle" value="manjira"> Manjira</label>
       </fieldset>
-      <div class="header-stats">
-        <div class="stat-box">
-          <div class="label">Beat</div>
-          <div class="value" id="beatCount">&mdash; / &mdash;</div>
-        </div>
-        <div class="stat-box">
-          <div class="label">Vibhag</div>
-          <div class="value" id="vibhagCount">&mdash;</div>
-        </div>
-        <div class="stat-box">
-          <div class="label">Elapsed Time</div>
-          <div class="value" id="elapsedTime">00:00:00</div>
-        </div>
+      <div class="tempo-presets" title="Tempo presets">
+        <button class="preset-btn" data-bpm="60">Vilambit (60)</button>
+        <button class="preset-btn" data-bpm="120">Madhya (120)</button>
+        <button class="preset-btn" data-bpm="240">Dhrut (240)</button>
       </div>
     </div>
     <div class="beat-strip" id="beatStrip"></div>
@@ -86,27 +50,35 @@
     </div>
   </section>
 
-  <section class="panel kayda-panel" id="kaydaPanel">
+  <section class="panel kayda-panel" id="kaydaPanel" data-panel="kayda">
     <h2>Kayda Practice</h2>
+    <button type="button" class="panel-toggle" aria-expanded="true" title="Fold this panel">&#9662;</button>
 
     <div id="kaydaEmpty" class="kayda-drop">
       <p class="kayda-drop-main"><b>Drop a kayda PDF here</b> or
         <label class="link-btn">choose a file<input type="file" id="kaydaFile" accept="application/pdf,.pdf" hidden></label></p>
       <p class="kayda-hint">The PDF is read in your browser and never uploaded.
         <button type="button" class="link-btn" id="kaydaTypeIn">Type the bols in instead</button></p>
-      <div id="kaydaMsg" class="kayda-msg" role="status"></div>
+      <p class="kayda-hint">Kaydas you add are saved in this browser, so you can pick any of them later.</p>
     </div>
+    <!-- Reading / error messages; outside the views so they show whichever is open. -->
+    <div id="kaydaMsg" class="kayda-msg" role="status"></div>
 
     <div id="kaydaLoaded" hidden>
       <div class="kayda-head">
-        <div>
-          <div class="kayda-title" id="kaydaTitle"></div>
-          <div class="kayda-sub" id="kaydaSub"></div>
+        <div class="kayda-head-main">
+          <select id="kaydaPicker" class="kayda-picker" title="Choose one of your saved kaydas"></select>
         </div>
         <div class="kayda-actions">
+          <label class="step-btn kayda-add" title="Add a kayda from a PDF">+ PDF<input type="file" id="kaydaFileAdd" accept="application/pdf,.pdf" hidden></label>
+          <button type="button" class="step-btn" id="kaydaTypeInAdd" title="Add a kayda by typing its bols">+ Type</button>
           <button type="button" class="step-btn" id="kaydaEdit" title="Check or correct the bols">Edit</button>
-          <button type="button" class="step-btn" id="kaydaClose" title="Close this kayda">&times;</button>
+          <button type="button" class="step-btn" id="kaydaClose" title="Remove this kayda from your saved list">&times;</button>
         </div>
+      </div>
+      <div class="kayda-meta">
+        <div class="kayda-sub" id="kaydaSub"></div>
+        <label class="kayda-option"><input type="checkbox" id="kaydaThemeBetween" checked> Theme between variations</label>
       </div>
       <div class="kayda-nav" id="kaydaNav"></div>
       <div class="kayda-status" id="kaydaStatus" role="status"></div>
@@ -136,7 +108,32 @@
     <div class="build-info" id="buildInfo"></div>
   </footer>
 </div>
+</div>
+
+<!-- Start/Stop, tempo and volume: always at the bottom of the screen. -->
+<div class="dock" id="dock">
+  <div class="dock-inner">
+    <button type="button" class="play-btn dock-play" id="dockPlay">Start</button>
+    <div class="dock-group" title="Tempo">
+      <button type="button" class="step-btn" id="dockBpmHalf" title="Half tempo">&divide;2</button>
+      <button type="button" class="step-btn dock-wide" id="dockBpmDown5">&minus;5</button>
+      <button type="button" class="step-btn" id="dockBpmDown">&minus;</button>
+      <label class="dock-value dock-bpm" title="Tempo: type a number"><input type="number" id="dockBpm" min="20" max="300" step="1" inputmode="numeric" aria-label="Tempo in BPM"><span class="dock-unit">BPM</span></label>
+      <button type="button" class="step-btn" id="dockBpmUp">&plus;</button>
+      <button type="button" class="step-btn dock-wide" id="dockBpmUp5">&plus;5</button>
+      <button type="button" class="step-btn" id="dockBpmDouble" title="Double tempo">&times;2</button>
+    </div>
+    <div class="dock-group" title="Volume">
+      <button type="button" class="step-btn" id="dockVolDown">&minus;</button>
+      <span class="dock-value" id="dockVol">80%</span>
+      <button type="button" class="step-btn" id="dockVolUp">&plus;</button>
+      <button type="button" class="step-btn mute-btn" id="dockMute" title="Mute (M)">🔊</button>
+    </div>
+    <div class="dock-status" id="dockStatus"></div>
+  </div>
+</div>
+
 <script src="kayda-parser.js?v=1.4.0" defer></script>
-<script src="app.js?v=1.4.1" defer></script>
+<script src="app.js?v=2.0.3" defer></script>
 </body>
 </html>
