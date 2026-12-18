@@ -340,7 +340,7 @@ header h1{
   padding: 5px 8px;
   font-size: .88rem;
   cursor: pointer;
-  height: 32px;
+  height: 33px;
 }
 
 /* Beat panel toolbar: taal, sound and tempo presets on one row (wrapping on
@@ -351,15 +351,38 @@ header h1{
   flex-wrap:wrap;
   justify-content:center;
   align-items:center;
-  gap:8px 12px;
-  margin:0 0 12px;
+  align-items:flex-end;
+  gap:14px 36px;
+  margin:0 0 16px;
   padding:0 24px;
+}
+/* Each control is a labelled group: a small caption above it. */
+.tool-group{ display:flex; flex-direction:column; align-items:flex-start; gap:5px; }
+.tool-label{
+  font-size:.66rem; font-weight:600; letter-spacing:1.2px; text-transform:uppercase;
+  color:var(--text-dim);
+  padding-left:2px;
 }
 /* The taal's name labels the panel only when it is folded. */
 .panel > #taalTitle{ display:none; text-align:center; }
 .panel.folded > #taalTitle{ display:block; }
 .beat-toolbar .sound-selector{ margin:0; }
-.tempo-presets .preset-btn{ flex:0 0 auto; height:32px; padding:0 12px; }
+/* Tempo presets: a segmented control, boxed like the sound choice. */
+.beat-toolbar .tempo-presets{
+  display:flex; gap:4px;
+  padding:3px;
+  border:1px solid var(--panel-border);
+  border-radius:8px;
+  background:var(--bg2);
+}
+.beat-toolbar .tempo-presets .preset-btn{
+  flex:0 0 auto;
+  height:auto; padding:4px 10px;
+  background:transparent; border:1px solid transparent; border-radius:6px;
+  font-size:.78rem; line-height:1.3;
+}
+.beat-toolbar .tempo-presets .preset-btn:hover{ color:var(--text); }
+.beat-toolbar .tempo-presets .preset-btn.active{ background:var(--panel); color:var(--gold); }
 
 /* Sound choice: a segmented control. */
 .sound-selector{
@@ -588,12 +611,10 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
   .key-hint{ display:none; }
   header .header-content{ flex-basis:100%; }
   /* Toolbar: each control gets the full width. */
-  .beat-toolbar{ padding:0; }
-  .beat-toolbar > *{ flex:1 1 100%; }
-  .beat-toolbar .taal-selector{ flex:1 1 calc(100% - 28px); margin-right:28px; } /* fold button */
+  .beat-toolbar{ padding:0; gap:14px; }
+  .tool-group{ flex:1 1 100%; align-items:stretch; }
   .beat-toolbar .sound-selector label{ flex:1 1 0; justify-content:center; }
-  .tempo-presets{ display:flex; }
-  .tempo-presets .preset-btn{ flex:1 1 0; padding:0 2px; font-size:.78rem; }
+  .beat-toolbar .tempo-presets .preset-btn{ flex:1 1 0; padding:4px 2px; }
   .kayda-cell{ font-size:var(--bol-size, .68rem); padding-left:2px; padding-right:2px; }
   .kayda-status{ min-height:3rem; } /* room for two lines, so the bols don't move */
 }
