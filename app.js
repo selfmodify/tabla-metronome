@@ -660,6 +660,7 @@
   let kCells = [];
   let kEditorIsNew = false;
   let kFinished = false;
+  let kWait = null;        // after a piece that lands on sam: { step, sec, plan } shown while the theka plays to the next sam
   let themeBetween = localStorage.getItem("tablaKaydaThemeBetween") !== "false";
   const themeBetweenCb = document.getElementById("kaydaThemeBetween");
   themeBetweenCb.checked = themeBetween;
@@ -714,6 +715,8 @@
   function shortName(sec){
     const m = sec.name.match(/^Variation (\d+)/);
     if (m) return "V" + m[1];
+    const piece = sec.name.match(/^(?:Tuk\w*|Paran|Piece)\s+(\S+)/i);
+    if (piece) return piece[1];
     return sec.name.replace(/ Tihai$/, "");
   }
 
@@ -721,7 +724,20 @@
   // variation k at 2+2k, the theme after it at 3+2k, the tihai last), so a
   // plan with and without the in-between themes can be lined up when the
   // option changes mid-practice.
+  // A page of tukras (independent pieces) is practised one at a time: the
+  // chosen tukra loops, with the theka filling the rest of the cycle after
+  // its landing on sam. Pick another to switch.
+  function isTukraSet(k){
+    return !!k && k.sections.length > 0 && k.sections.every(s => s.type === "piece");
+  }
+  function tukraPlan(sec){
+    const plan = [{ sec, label: kayda.sections[sec].name }];
+    plan.loop = true;
+    return plan;
+  }
+
   function buildPlan(){
+    if (isTukraSet(kayda)) return tukraPlan(kPlan && kPlan.loop ? kPlan[0].sec : 0);
     const secs = kayda.sections;
     const theme = Math.max(0, secs.findIndex(s => s.type === "theme"));
     const variations = secs.map((s, i) => i)
@@ -769,6 +785,7 @@
   // (for extra sections such as a second tihai) a one-off plan that plays it
   // and stops. The theme jumps back to the very start.
   function jumpTarget(sec){
+    if (isTukraSet(kayda)) return { plan: tukraPlan(sec), step: 0 };
     const plan = buildPlan();
     const step = plan.findIndex(p => p.sec === sec);
     if (step >= 0) return { plan, step };
@@ -778,22 +795,32 @@
   function nextKaydaBeat(beatNumber, time){
     if (!kayda || !kPlan.length) return null;
     if (beatNumber === 0){
-      if (kPending){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
+      kWait = null;
+      // Switch only between steps, so a piece landing on this sam keeps its
+      // final beat; the switch then happens at the following sam.
+      if (kPending && kPos.beat === 0){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
       kStarted = true;
     }
     if (!kStarted || kPos.step >= kPlan.length) return null;
+    // Theka between a landing and the next sam: the piece stays on screen.
+    if (kWait) return { step: kWait.step, sec: kWait.sec, plan: kWait.plan, beat: kayda.sections[kWait.sec].beats.length, rest: true };
     const step = kPlan[kPos.step];
     const k = { step: kPos.step, sec: step.sec, beat: kPos.beat, plan: kPlan };
     kPos.beat++;
     if (kPos.beat >= kayda.sections[step.sec].beats.length){
-      kPos = { step: kPos.step + 1, beat: 0 };
-      if (kPos.step >= kPlan.length) kEndTime = time + secondsPerBeat() * 0.9;
+      let next = kPos.step + 1;
+      if (next >= kPlan.length && kPlan.loop) next = 0;
+      kPos = { step: next, beat: 0 };
+      if (next >= kPlan.length) kEndTime = time + secondsPerBeat() * 0.9;
+      // Ended part-way into a cycle (a landing on sam): wait for the next sam.
+      else if ((beatNumber + 1) % cycleLen() !== 0) kWait = { step: k.step, sec: k.sec, plan: kPlan };
     }
     return k;
   }
 
   function resetKaydaRun(){
     kStarted = false;
+    kWait = null;
     kEndTime = null;
     kShown = null;
     kFinished = false;
@@ -807,6 +834,7 @@
     if (!kayda) return;
     kEndTime = null;
     kStarted = false;
+    kWait = null;
     if (kPending){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
     else if (kShown){ kPlan = kShown.plan; kPos = { step: kShown.step, beat: 0 }; }
     else kPos = { step: kPos.step, beat: 0 };
@@ -896,8 +924,12 @@
     restart.type = "button";
     restart.className = "kayda-chip restart";
     restart.textContent = "⟲ Restart";
-    restart.title = "Back to the start (theme twice)";
-    restart.addEventListener("click", ()=>{ restart.blur(); requestJump({ plan: buildPlan(), step: 0 }); });
+    const tukras = isTukraSet(kayda);
+    restart.title = tukras ? "Start this tukra again" : "Back to the start (theme twice)";
+    restart.addEventListener("click", ()=>{
+      restart.blur();
+      requestJump(tukras ? jumpTarget(activeSec !== undefined ? activeSec : 0) : { plan: buildPlan(), step: 0 });
+    });
     kEls.nav.appendChild(restart);
     kayda.sections.forEach((s, i) => {
       const b = document.createElement("button");
@@ -918,6 +950,10 @@
     if (kPending && isPlaying){
       const now = k ? k.plan[k.step].label : "Lead-in";
       html = `<b>${now}</b> <span class="dim">· switching to</span> <b>${kPending.plan[kPending.step].label}</b> <span class="dim">at the next sam</span>`;
+    } else if (k && k.rest){
+      html = `<b>${k.plan[k.step].label}</b> <span class="dim">· theka, then ${k.plan.loop ? "again" : nextOf(k.plan, k.step)} on sam</span>`;
+    } else if (k && k.plan.loop){
+      html = `<b>${k.plan[k.step].label}</b> <span class="dim">· repeats after the theka — pick another tukra to switch</span>`;
     } else if (k){
       html = `<b>${k.plan[k.step].label}</b> <span class="dim">· next: ${nextOf(k.plan, k.step)}</span>`;
     } else if (isPlaying){
@@ -941,7 +977,7 @@
         c.classList.toggle("played", i < k.beat);
       });
     }
-    const changed = !k || !kShown || k.step !== prevStep || k.plan !== kShown.plan;
+    const changed = !k || !kShown || k.step !== prevStep || k.plan !== kShown.plan || !!k.rest !== !!kShown.rest;
     kShown = k;
     if (changed){
       renderKaydaStatus(k);
@@ -1099,6 +1135,7 @@
     kayda = k;
     if (k.taalKey && TAALS[k.taalKey] && k.taalKey !== currentTaalKey) selectTaal(k.taalKey);
     if (setTempo && k.tempo) setBpm((k.tempo.min + k.tempo.max) / 2);
+    kPlan = []; // the previous item's plan must not carry over
     kPlan = buildPlan();
     kPos = { step: 0, beat: 0 };
     kPending = null;
@@ -1106,8 +1143,11 @@
     renderPicker();
     const taalName = k.taalKey && TAALS[k.taalKey] ? TAALS[k.taalKey].name : "Taal not set";
     const tempo = k.tempo ? ` · ${k.tempo.min === k.tempo.max ? k.tempo.min : `${k.tempo.min}–${k.tempo.max}`} BPM` : "";
-    const nVar = k.sections.filter(s => s.type === "variation" || s.type === "other").length;
-    kEls.sub.textContent = `${taalName}${tempo} · ${nVar} variation${nVar === 1 ? "" : "s"}`;
+    const tukras = isTukraSet(k);
+    const n = tukras ? k.sections.length : k.sections.filter(s => s.type === "variation" || s.type === "other").length;
+    const what = tukras ? "tukra" : "variation";
+    kEls.sub.textContent = `${taalName}${tempo} · ${n} ${what}${n === 1 ? "" : "s"}`;
+    themeBetweenCb.closest("label").hidden = tukras; // no theme in a set of tukras
     document.body.classList.add("kayda-active"); // compact beat cycle
     showKaydaView("loaded");
     renderKaydaIdle();
@@ -1276,12 +1316,14 @@
   // The only home of Start/Stop, tempo and volume, so they stay in reach
   // wherever the page is scrolled.
   function renderDockStatus(q){
-    if (q.k){
+    if (q.k && q.k.rest){
+      dockStatus.innerHTML = `<b>Theka</b> · ${q.beatNumber + 1}/${beatTable.length}`;
+    } else if (q.k){
       const step = q.k.plan[q.k.step];
       const len = kayda.sections[q.k.sec].beats.length;
       // "Theme · 1 of 2", "Theme (after V5)": the extra detail is dropped on
       // phones to fit; the Kayda panel still shows it.
-      const m = /^(.*?)( · \d+ of \d+| \(after .*\))$/.exec(step.label);
+      const m = /^(.*?)( · \d+ of \d+| \(after .*\)| · [A-Za-z][^·]*)$/.exec(step.label);
       const label = m ? `${bolHtml(m[1])}<span class="dock-extra">${bolHtml(m[2])}</span>` : bolHtml(step.label);
       dockStatus.innerHTML = `<b>${label}</b> · ${q.k.beat + 1}/${len}`;
     } else if (kayda && isPlaying && !kStarted){

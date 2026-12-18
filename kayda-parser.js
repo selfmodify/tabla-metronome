@@ -17,14 +17,15 @@
   // "S" is the rest/avagraha written inside groups ("DhaSGheGhe").
   const SYLLABLES = [
     "dha", "dhi", "dhin", "dhit", "dhet", "dhe", "dhu", "dhum", "dhun", "dhir",
-    "gha", "ghe", "ghen", "ghi", "ga", "ge", "gi", "gu", "gin", "gan", "gat", "gad",
-    "ka", "ke", "ki", "ku", "kat", "kit", "kin", "kra", "kre", "kri", "kran",
-    "na", "ne", "ni", "nu", "nna",
+    "gha", "ghe", "ghen", "ghi", "ga", "ge", "gi", "gu", "gin", "gan", "gat", "gad", "gen",
+    "ka", "ke", "ki", "ku", "kat", "kit", "kin", "kr", "kra", "kre", "kri", "kran",
+    "na", "ne", "ni", "nu", "nna", "n",
     "ta", "te", "ti", "tu", "tin", "tit", "tet", "tun", "tir", "tra", "tre", "tri", "trak", "tak",
     "tha", "the", "thi", "thun",
     "da", "de", "di", "du", "din", "dir",
     "ra", "re", "ri", "ran",
-    "s"
+    // Lone consonants written inside groups: "NDhaSN", "SKaST", "KrdheTite".
+    "s", "t"
   ];
   const SYLLABLE_SET = new Set(SYLLABLES);
   const MAX_SYL = Math.max(...SYLLABLES.map(s => s.length));
@@ -53,7 +54,15 @@
       name: m => `Variation ${m[3]}` },
     // Only a bare heading ("Theme", "Main Qaida", "Kayda No. 1"); a title such
     // as "Qaida in Tintal" names the piece, not a section.
-    { type: "theme", re: /^(main\s+)?(theme|mukh(da)?|kayda|kaida|qaida|qayda)(\s+no\.?\s*\d+)?$/i, name: () => "Theme" }
+    { type: "theme", re: /^(main\s+)?(theme|mukh(da)?|kayda|kaida|qaida|qayda)(\s+no\.?\s*\d+)?$/i, name: () => "Theme" },
+    // Independent pieces (a page of tukras): "Tukra 3a", "Tukda No. 2", or
+    // the name they get here, "Tukra 3a · Punjab".
+    { type: "piece", re: /^(tuk(a)?(r|d)a|paran|piece)\s*(no\.?\s*)?(\d+\s*[a-z]?)\b(.*)$/i,
+      name: m => `Tukra ${m[5].replace(/\s+/g, "")}${m[6].trim() ? " " + m[6].trim() : ""}` },
+    // A numbered heading with a note in brackets: "1. (Delhi Gharana)",
+    // "3(a). (Punjab Gharana)". Named after the page's kind of piece later.
+    { type: "piece", re: /^(\d+)\s*(?:\(([a-z])\))?\s*[.)]?\s*\(([^)]*)\)$/i,
+      name: m => `${m[1]}${m[2] || ""} · ${m[3].replace(/\s*gharana\s*/i, " ").trim()}` }
   ];
 
   // Section heading: a short line naming a section ("Variation 3", "Tihai").
@@ -152,6 +161,11 @@
     for (const line of lines) {
       line.items.sort((a, b) => a.x - b.x);
       const words = [];
+      // near[i]: word i was printed a single space after word i-1, as two
+      // separate pieces of text ("Katite" "Dha" in one column). Bol columns
+      // are much further apart, so such words may be one beat.
+      const near = [];
+      let gapBefore = Infinity;
       let pieces = [];
       const flush = () => {
         if (!pieces.length) return;
@@ -164,11 +178,16 @@
           i = j;
         }
         words.push(word);
+        near.push(gapBefore);
+        gapBefore = Infinity;
         pieces = [];
       };
       let prevEnd = null;
       for (const it of line.items) {
-        if (prevEnd !== null && it.x - prevEnd > it.size * 0.25) flush();
+        if (prevEnd !== null && it.x - prevEnd > it.size * 0.25){
+          flush();
+          gapBefore = (it.x - prevEnd) / it.size;
+        }
         for (const part of it.str.split(/(\s+)/)) {
           if (!part) continue;
           if (/^\s+$/.test(part)) flush();
@@ -178,12 +197,24 @@
       }
       flush();
       line.words = words;
+      line.near = near.map(g => g < 0.5);
       line.text = words.map(plainText).join(" ");
     }
     return lines;
   }
 
   // ---------- Structure ----------
+  // Join bol words printed a single space apart into one beat.
+  function joinNearBols(line) {
+    const out = [];
+    line.words.forEach((w, i) => {
+      if (i > 0 && line.near && line.near[i] && out.length && isBolWord(w) && isBolWord(out[out.length - 1])) {
+        out[out.length - 1] += w;
+      } else out.push(w);
+    });
+    return out;
+  }
+
   function cleanFileName(fileName) {
     return (fileName || "Kayda").replace(/\.pdf$/i, "").replace(/^\s*\d+\s*[.)-]\s*/, "").trim();
   }
@@ -197,7 +228,7 @@
 
     for (const line of lines) {
       const heading = matchHeading(line.text);
-      const words = line.words.filter(w => !/^\|+$/.test(plainText(w))); // vibhag bars
+      const words = joinNearBols(line).filter(w => !/^\|+$/.test(plainText(w))); // vibhag bars
       const bolWords = words.filter(isBolWord);
       const isBolLine = bolWords.length > 0 && bolWords.length / words.length >= 0.8;
 
@@ -215,8 +246,14 @@
         current.beats.push(...bolWords);
         continue;
       }
-      if (!titleLine && /\b(kayda|kaida|qaida|qayda)\b/i.test(line.text)) titleLine = line.text;
+      if (!titleLine && /\b(kayda|kaida|qaida|qayda|tuk(a)?(r|d)a)\b/i.test(line.text)) titleLine = line.text;
     }
+
+    // Numbered pieces ("1 · Delhi") are named after the page's kind of
+    // composition: "Tukra 1 · Delhi".
+    const kindWord = (titleLine || cleanFileName(fileName)).match(/\b(tuk(a)?(r|d)a|paran)\b/i);
+    const prefix = kindWord ? kindWord[0][0].toUpperCase() + kindWord[0].slice(1).toLowerCase() : "Tukra";
+    for (const s of sections) if (s.type === "piece" && /^\d/.test(s.name)) s.name = `${prefix} ${s.name}`;
 
     const kept = sections.filter(s => s.beats.length);
     // Give repeated names a number so every section can be told apart.
@@ -250,9 +287,10 @@
     if (!kayda.taalKey) problems.push("The taal couldn't be identified — choose it above.");
     for (const s of kayda.sections) {
       const n = s.beats.length;
-      if (s.type === "tihai") {
+      if (s.type === "tihai" || s.type === "piece") {
         if ((n - 1) % cycleLen !== 0 && n % cycleLen !== 0) {
-          problems.push(`${s.name}: ${n} beats — a tihai usually fills whole cycles of ${cycleLen} plus the final beat on sam.`);
+          const what = s.type === "piece" ? "a tukra" : "a tihai";
+          problems.push(`${s.name}: ${n} beats — ${what} usually fills whole cycles of ${cycleLen} plus the final beat on sam.`);
         }
       } else if (n % cycleLen !== 0) {
         problems.push(`${s.name}: ${n} beats — expected a multiple of ${cycleLen}.`);
@@ -296,7 +334,7 @@
       current.beats.push(...line.split(/\s+/).filter(w => w && !/^\|+$/.test(w)));
     }
     const kept = sections.filter(s => s.beats.length);
-    if (kept.length && !kept.some(s => s.type === "theme")) kept[0].type = "theme";
+    if (kept.length && !kept.some(s => s.type === "theme" || s.type === "piece")) kept[0].type = "theme";
     return kept;
   }
 

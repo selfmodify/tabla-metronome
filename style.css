@@ -415,6 +415,7 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 .kayda-sub{ font-size:.85rem; color:var(--text-dim); }
 .kayda-actions{ display:flex; gap:6px; }
 .kayda-option{ display:inline-flex; align-items:center; gap:8px; font-size:.85rem; cursor:pointer; }
+.kayda-option[hidden]{ display:none; }
 .kayda-option input{ width:16px; height:16px; cursor:pointer; accent-color:var(--gold); }
 .kayda-actions .step-btn{ height:32px; font-size:.85rem; }
 
