@@ -644,14 +644,14 @@ body.kayda-active .beat.current .dot{
 .dock-mid{
   flex:1; min-width:0;
   display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
-  gap:10px 24px;
+  gap:12px 40px;
 }
 .dock-time{ font-size:1.05rem; font-weight:700; color:var(--text); font-variant-numeric:tabular-nums; }
 .dock-play{ padding:9px 24px; font-size:.95rem; min-width:96px; }
 /* Each group sits in its own box so tempo and volume read as separate sets. */
 .dock-group{
-  display:flex; align-items:center; gap:6px;
-  padding:4px;
+  display:flex; align-items:center; gap:10px;
+  padding:5px 8px;
   background:var(--bg2);
   border:1px solid var(--panel-border);
   border-radius:10px;
@@ -688,7 +688,7 @@ body.kayda-active .beat.current .dot{
 /* Measured on the bar itself, so page zoom counts too. */
 /* Narrow: Start, current section and time on the first row, controls below. */
 @container dock (max-width:800px){
-  .dock-inner{ flex-wrap:wrap; justify-content:center; row-gap:6px; }
+  .dock-inner{ flex-wrap:wrap; justify-content:center; row-gap:10px; }
   .dock-mid{ display:contents; }
   .dock-play{ order:1; }
   .dock-inner .dock-status{ order:2; flex:1 1 0; width:auto; min-width:0; text-align:center; }
@@ -704,11 +704,14 @@ body.kayda-active .beat.current .dot{
   .dock-inner{ column-gap:12px; }
   .dock-value{ min-width:48px; }
   /* Narrower buttons, so all six tempo buttons fit on one row. */
-  .dock-group{ gap:4px; }
+  .dock-group{ gap:6px; padding:4px; }
   .dock-group .step-btn{ width:34px; padding:0; }
   .dock-status{ font-size:.8rem; }
   .dock-play{ min-width:84px; padding:9px 16px; }
   .dock-unit{ display:none; }
+}
+@container dock (max-width:330px){
+  .dock-group{ gap:4px; }
 }
 
 .footer-version {
