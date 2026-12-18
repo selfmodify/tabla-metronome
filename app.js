@@ -103,8 +103,6 @@
   const taalTitle = document.getElementById("taalTitle");
   const beatStrip = document.getElementById("beatStrip");
   const bigBol = document.getElementById("bigBol");
-  const beatCountEl = document.getElementById("beatCount");
-  const vibhagCountEl = document.getElementById("vibhagCount");
   const elapsedEl = document.getElementById("elapsedTime");
   const themeToggle = document.getElementById("themeToggle");
   const dock = document.getElementById("dock");
@@ -183,7 +181,7 @@
   // ---------- Build beat strip ----------
   function buildBeatStrip(){
     const taal = TAALS[currentTaalKey];
-    taalTitle.textContent = `Beat Cycle — ${taal.name}`;
+    taalTitle.textContent = taal.name;
     beatStrip.innerHTML = "";
     beatCircleEls = [];
     let beatIdx = 0;
@@ -213,9 +211,6 @@
   }
 
   function updateStatsIdle(){
-    const taal = TAALS[currentTaalKey];
-    beatCountEl.textContent = `— / ${totalBeats(taal)}`;
-    vibhagCountEl.textContent = `— / ${taal.vibhags.length}`;
     bigBol.innerHTML = "&nbsp;";
     elapsedEl.textContent = "00:00:00";
     beatCircleEls.forEach(el=> el.classList.remove("current"));
@@ -496,9 +491,6 @@
   function renderBeat(beatNumber){
     const taal = TAALS[currentTaalKey];
     beatCircleEls.forEach((el,i)=> el.classList.toggle("current", i===beatNumber));
-    const info = beatTable[beatNumber];
-    beatCountEl.textContent = `${beatNumber+1} / ${beatTable.length}`;
-    vibhagCountEl.textContent = `${info.vibhagIndex+1} / ${taal.vibhags.length}`;
     bigBol.textContent = taal.bols[beatNumber] || "";
   }
 

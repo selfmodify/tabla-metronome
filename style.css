@@ -221,36 +221,6 @@ header h1{
   gap:14px;
   flex-wrap:wrap;
 }
-/* Beat cycle title line: "BEAT CYCLE — TEENTAAL   Beat 5/16 · Vibhag 2/4 · 00:00:06".
-   Kept in the title so nothing spreads wider than the circles below. */
-.panel-head.beat-head{
-  display:flex;
-  flex-wrap:wrap;
-  justify-content:center;
-  align-items:baseline;
-  gap:4px 18px;
-  /* Side padding keeps clear of the fold button; the divider spans the
-     panel, as under the kayda header. */
-  padding:0 32px 12px;
-  margin:0 0 12px;
-  border-bottom:1px solid var(--panel-border);
-}
-.beat-head h2{ margin:0; }
-.beat-stats{
-  display:flex;
-  gap:16px;
-  font-size:.82rem;
-  color:var(--text-dim);
-  white-space:nowrap;
-}
-.beat-stats b{
-  color:var(--text);
-  font-size:.95rem;
-  font-variant-numeric:tabular-nums;
-  margin-left:3px;
-}
-.beat-stats .beat-num{ color:var(--gold); font-size:1.05rem; }
-
 /* Buttons */
 .step-btn{
   background:var(--bg2);
@@ -292,8 +262,9 @@ header h1{
   height: 32px;
 }
 
-/* Beat Cycle toolbar: taal, sound and tempo presets on one row under the
-   title (wrapping on phones). Start, tempo and volume live in the bottom bar. */
+/* Beat panel toolbar: taal, sound and tempo presets on one row (wrapping on
+   phones). Start, tempo and volume live in the bottom bar. The side padding
+   keeps clear of the fold button. */
 .beat-toolbar{
   display:flex;
   flex-wrap:wrap;
@@ -301,7 +272,11 @@ header h1{
   align-items:center;
   gap:8px 12px;
   margin:0 0 12px;
+  padding:0 24px;
 }
+/* The taal's name labels the panel only when it is folded. */
+.panel > #taalTitle{ display:none; text-align:center; }
+.panel.folded > #taalTitle{ display:block; }
 .beat-toolbar .sound-selector{ margin:0; }
 .tempo-presets .preset-btn{ flex:0 0 auto; height:32px; padding:0 12px; }
 
@@ -522,11 +497,12 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 /* ---------- Phones ---------- */
 @container (max-width: 600px){
   /* Toolbar: each control gets the full width. */
+  .beat-toolbar{ padding:0; }
   .beat-toolbar > *{ flex:1 1 100%; }
+  .beat-toolbar .taal-selector{ flex:1 1 calc(100% - 28px); margin-right:28px; } /* fold button */
   .beat-toolbar .sound-selector label{ flex:1 1 0; justify-content:center; }
   .tempo-presets{ display:flex; }
   .tempo-presets .preset-btn{ flex:1 1 0; padding:0 2px; font-size:.78rem; }
-  .beat-stats{ gap:10px; font-size:.75rem; }
   .kayda-cell{ font-size:.68rem; padding-left:2px; padding-right:2px; }
 }
 /* Small phones (360px): slimmer margins and gaps so four bols such as
@@ -557,9 +533,8 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 }
 .panel-toggle:hover{ border-color:var(--panel-border); color:var(--text); }
 .panel.folded .panel-toggle{ transform:rotate(-90deg); }
-.panel.folded > :not(h2):not(.panel-head):not(.panel-toggle){ display:none !important; }
-.panel.folded > h2, .panel.folded > .panel-head{ margin-bottom:0; }
-.panel.folded > .panel-head{ padding-bottom:0; border-bottom:none; }
+.panel.folded > :not(h2):not(.panel-toggle){ display:none !important; }
+.panel.folded > h2{ margin-bottom:0; }
 
 /* ---------- Slimmer beat cycle while a kayda is loaded ---------- */
 /* One compact row of circles so the kayda grid sits higher on the page. */
@@ -589,11 +564,17 @@ body.kayda-active .beat.current .dot{
   max-width:1100px;
   margin:0 auto;
   display:flex;
-  flex-wrap:wrap;
   align-items:center;
-  justify-content:center;
+  justify-content:space-between;
   gap:10px 24px;
 }
+/* Start on the left, time on the right, everything else between them. */
+.dock-mid{
+  flex:1; min-width:0;
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+  gap:10px 24px;
+}
+.dock-time{ font-size:1.05rem; font-weight:700; color:var(--text); font-variant-numeric:tabular-nums; }
 .dock-play{ padding:9px 24px; font-size:.95rem; min-width:96px; }
 /* Each group sits in its own box so tempo and volume read as separate sets. */
 .dock-group{
@@ -633,16 +614,25 @@ body.kayda-active .beat.current .dot{
 }
 .dock-status b{ color:var(--gold); }
 /* Measured on the bar itself, so page zoom counts too. */
-@container dock (max-width:560px){
+/* Narrow: Start, current section and time on the first row, controls below. */
+@container dock (max-width:800px){
+  .dock-inner{ flex-wrap:wrap; justify-content:center; row-gap:6px; }
+  .dock-mid{ display:contents; }
+  .dock-play{ order:1; }
+  .dock-inner .dock-status{ order:2; flex:1 1 0; width:auto; min-width:0; text-align:center; }
+  .dock-time{ order:3; }
+  .dock-inner::after{ content:""; order:4; flex-basis:100%; height:0; } /* row break */
+  .dock-group{ order:5; }
+}
+@container dock (max-width:620px){
   .dock-wide{ display:none; }
   .dock-inner{ column-gap:16px; }
-  .dock-status{ width:11em; }
   .dock-extra{ display:none; }
 }
 @container dock (max-width:430px){
   .dock-inner{ column-gap:12px; }
   .dock-value{ min-width:48px; }
-  .dock-status{ width:9.5em; font-size:.8rem; }
+  .dock-status{ font-size:.8rem; }
   .dock-play{ min-width:84px; padding:9px 16px; }
   .dock-unit{ display:none; }
 }
