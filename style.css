@@ -44,7 +44,9 @@ body{
 }
 .app{
   width:100%;
-  max-width:750px;
+  /* Wide enough for a full row of 8 kayda bol groups ("DhageTitkit")
+     without wrapping. */
+  max-width:1000px;
 }
 header{
   text-align:center;
@@ -433,6 +435,111 @@ input[type=range]::-moz-range-thumb{
   color:#fff;
   box-shadow:0 4px 14px rgba(193,68,45,.25);
 }
+
+/* ---------- Kayda practice ---------- */
+.kayda-panel h2{ text-align:center; }
+.link-btn{
+  background:none; border:none; padding:0; font:inherit;
+  color:var(--gold); text-decoration:underline; cursor:pointer;
+}
+.kayda-drop{
+  border:2px dashed var(--panel-border);
+  border-radius:12px;
+  padding:22px 16px;
+  text-align:center;
+  background:var(--bg2);
+  transition:border-color .15s, background .15s;
+}
+body.kayda-dragging .kayda-panel{ outline:3px dashed var(--gold); outline-offset:4px; }
+body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
+.kayda-drop-main{ margin:0 0 6px; font-size:1rem; }
+.kayda-hint{ margin:6px 0 0; font-size:.78rem; color:var(--text-dim); }
+.kayda-hint code{ font-size:.75rem; background:var(--bg2); padding:0 3px; border-radius:3px; }
+.kayda-msg{ margin-top:10px; font-size:.85rem; }
+.kayda-msg.error{ color:var(--danger); font-weight:600; }
+
+.kayda-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+.kayda-title{ font-weight:700; font-size:1.05rem; color:var(--gold); }
+.kayda-sub{ font-size:.8rem; color:var(--text-dim); margin-top:2px; }
+.kayda-actions{ display:flex; gap:6px; }
+.kayda-actions .step-btn{ height:32px; font-size:.85rem; }
+
+.kayda-nav{ display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 8px; }
+.kayda-chip{
+  background:var(--bg2);
+  border:1px solid var(--panel-border);
+  color:var(--text-dim);
+  border-radius:999px;
+  padding:4px 12px;
+  font-size:.82rem;
+  cursor:pointer;
+}
+.kayda-chip:hover{ border-color:var(--gold-dim); color:var(--text); }
+.kayda-chip.active{ background:var(--gold); border-color:var(--gold); color:#241c17; font-weight:700; }
+.kayda-chip.pending{ border:1px dashed var(--gold); color:var(--gold); }
+.kayda-chip.restart{ color:var(--text); }
+
+.kayda-status{ font-size:.88rem; margin-bottom:8px; min-height:1.3em; }
+.kayda-status b{ color:var(--gold); }
+.kayda-status .dim{ color:var(--text-dim); }
+
+.kayda-grid{
+  --kayda-vibhag-gap:8px; /* extra space between vibhags, on top of the column gap */
+  display:grid;
+  column-gap:4px;
+  row-gap:10px;
+}
+.kayda-cell{
+  position:relative;
+  background:var(--bg2);
+  border:1px solid var(--panel-border);
+  border-radius:6px;
+  padding:13px 3px 6px;
+  text-align:center;
+  font-size:.9rem;
+  overflow-wrap:anywhere;
+  line-height:1.2;
+  transition:background .08s;
+}
+.kayda-cell b{ color:var(--terracotta); }
+.kayda-cell .mark{
+  position:absolute; top:1px; left:5px;
+  font-size:.62rem; font-weight:700; color:var(--text-dim);
+}
+.kayda-cell.sam{ border-color:var(--gold-dim); }
+.kayda-cell.sam .mark{ color:var(--gold); }
+.kayda-cell.khali .mark{ color:var(--teal); }
+.kayda-cell.played{ opacity:.55; }
+.kayda-cell.current{
+  background:var(--gold);
+  border-color:var(--ring-edge);
+  color:#241c17;
+  font-weight:700;
+  opacity:1;
+  box-shadow:0 0 10px rgba(224,168,54,.5);
+}
+.kayda-cell.current b, .kayda-cell.current .mark{ color:#241c17; }
+@media (max-width:560px){ .kayda-cell{ font-size:.75rem; } }
+
+.kayda-problems{ margin:0 0 10px; padding:8px 8px 8px 26px; border-radius:8px; font-size:.82rem;
+  background:var(--bg2); border:1px solid var(--danger); color:var(--text); }
+.kayda-problems:empty{ display:none; }
+.kayda-problems li{ margin:2px 0; }
+.kayda-fields{ display:flex; flex-wrap:wrap; gap:10px 16px; font-size:.82rem; color:var(--text-dim); }
+.kayda-fields label{ display:flex; align-items:center; gap:6px; }
+.kayda-fields input, .kayda-fields select, .kayda-editor textarea{
+  background:var(--bg2); color:var(--text);
+  border:1px solid var(--panel-border); border-radius:6px; padding:4px 6px; font:inherit;
+}
+.kayda-fields input[type=text]{ width:min(320px, 60vw); }
+.kayda-tempo-inputs input{ width:58px; }
+.kayda-editor textarea{
+  width:100%; margin-top:8px; font-family:ui-monospace, Consolas, monospace; font-size:.82rem; line-height:1.5;
+  resize:vertical;
+}
+.kayda-editor-actions{ display:flex; justify-content:flex-end; gap:10px; margin-top:10px; align-items:center; }
+.kayda-go{ padding:9px 26px; font-size:.95rem; }
+.kayda-go:disabled{ opacity:.5; cursor:not-allowed; }
 
 .footer-version {
   font-size: .7rem;

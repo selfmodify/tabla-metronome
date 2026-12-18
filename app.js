@@ -180,10 +180,12 @@
     if (key === currentTaalKey) return;
     currentTaalKey = key;
     localStorage.setItem('tablaTaal', key);
+    taalSelector.value = key;
     beatTable = beatInfoTable(TAALS[key]);
     stopPlayback(true);
     buildBeatStrip();
     updateStatsIdle();
+    renderKaydaIdle(); // grid markers follow the taal's cycle
   }
 
   // ---------- Build beat strip ----------
@@ -448,7 +450,7 @@
   function secondsPerBeat(){ return 60.0 / bpm; }
 
   function scheduleNote(beatNumber, time){
-    beatQueue.push({ beatNumber, time });
+    beatQueue.push({ beatNumber, time, k: nextKaydaBeat(beatNumber, time) });
     const accent = beatTable[beatNumber].accent;
     const bol = TAALS[currentTaalKey].bols[beatNumber];
     if (USE_AUDIO_SAMPLES){
@@ -469,7 +471,8 @@
   }
 
   function scheduler(){
-    while (nextNoteTime < audioCtx.currentTime + SCHEDULE_AHEAD){
+    // Once the kayda's final beat is scheduled, nothing more plays.
+    while (kEndTime === null && nextNoteTime < audioCtx.currentTime + SCHEDULE_AHEAD){
       scheduleNote(currentBeatNumber, nextNoteTime);
       advanceBeat();
     }
@@ -486,9 +489,14 @@
     }
     if (latest){
       renderBeat(latest.beatNumber);
+      renderKaydaBeat(latest.k);
     }
     const elapsed = elapsedAccum + (now - playbackStartCtxTime);
     elapsedEl.textContent = formatTime(elapsed);
+    if (kEndTime !== null && now >= kEndTime){
+      finishKayda();
+      return;
+    }
     rafID = requestAnimationFrame(uiLoop);
   }
 
@@ -528,10 +536,11 @@
     nextNoteTime = audioCtx.currentTime + 0.06;
     playbackStartCtxTime = audioCtx.currentTime;
     elapsedAccum = 0;
+    resetKaydaRun();
     playBtn.textContent = "Stop";
     playBtn.classList.add("playing");
+    renderBeat(currentBeatNumber); // before scheduler() advances past the first beat
     scheduler();
-    renderBeat(currentBeatNumber);
     rafID = requestAnimationFrame(uiLoop);
   }
 
@@ -543,6 +552,7 @@
     playBtn.textContent = "Start";
     playBtn.classList.remove("playing");
     if (!silent) { updateStatsIdle(); }
+    kaydaStopped();
   }
 
   playBtn.addEventListener("click", ()=>{
@@ -625,6 +635,450 @@
     }
   });
 
+  // ---------- Kayda practice ----------
+  // A kayda loaded from a PDF (or typed in) is shown as a grid below the beat
+  // cycle while the theka keeps playing. Practice order: theme twice, then
+  // each variation followed by the theme, then the tihai, then stop.
+  // Jumping to another section takes effect on the next sam.
+  const KP = window.KaydaParser;
+  const kEls = {
+    panel: document.getElementById("kaydaPanel"),
+    empty: document.getElementById("kaydaEmpty"),
+    file: document.getElementById("kaydaFile"),
+    typeIn: document.getElementById("kaydaTypeIn"),
+    msg: document.getElementById("kaydaMsg"),
+    loaded: document.getElementById("kaydaLoaded"),
+    title: document.getElementById("kaydaTitle"),
+    sub: document.getElementById("kaydaSub"),
+    edit: document.getElementById("kaydaEdit"),
+    close: document.getElementById("kaydaClose"),
+    nav: document.getElementById("kaydaNav"),
+    status: document.getElementById("kaydaStatus"),
+    grid: document.getElementById("kaydaGrid"),
+    editor: document.getElementById("kaydaEditor"),
+    problems: document.getElementById("kaydaProblems"),
+    edTitle: document.getElementById("kedTitle"),
+    edTaal: document.getElementById("kedTaal"),
+    edMin: document.getElementById("kedTempoMin"),
+    edMax: document.getElementById("kedTempoMax"),
+    edText: document.getElementById("kedText"),
+    edApply: document.getElementById("kedApply"),
+    edCancel: document.getElementById("kedCancel")
+  };
+
+  let kayda = null;        // { title, taalKey, tempo, sections: [{ name, type, beats }] }
+  let kPlan = [];          // practice order: [{ sec, label }]
+  let kPos = { step: 0, beat: 0 }; // next kayda beat to schedule
+  let kStarted = false;    // the run has reached its first sam (lead-in over)
+  let kPending = null;     // { plan, step } to switch to at the next sam
+  let kEndTime = null;     // audio time at which the final beat has sounded
+  let kShown = null;       // kayda position currently on screen
+  let kGridKey = "";       // which section/taal the grid was built for
+  let kCells = [];
+  let kEditorIsNew = false;
+  let kFinished = false;
+
+  function cycleLen(){ return beatTable.length; }
+  function gridRowLen(){
+    const n = cycleLen();
+    return n <= 8 ? n : (n % 2 === 0 ? n / 2 : n);
+  }
+
+  function shortName(sec){
+    const m = sec.name.match(/^Variation (\d+)/);
+    if (m) return "V" + m[1];
+    return sec.name.replace(/ Tihai$/, "");
+  }
+
+  function buildPlan(){
+    const secs = kayda.sections;
+    const theme = Math.max(0, secs.findIndex(s => s.type === "theme"));
+    const variations = secs.map((s, i) => i)
+      .filter(i => i !== theme && (secs[i].type === "variation" || secs[i].type === "other"));
+    const ending = secs.findIndex(s => s.type === "tihai");
+    const themeName = secs[theme].name;
+    const plan = [
+      { sec: theme, label: `${themeName} · 1 of 2` },
+      { sec: theme, label: `${themeName} · 2 of 2` }
+    ];
+    variations.forEach(v => {
+      plan.push({ sec: v, label: secs[v].name });
+      plan.push({ sec: theme, label: `${themeName} (after ${shortName(secs[v])})` });
+    });
+    if (ending >= 0) plan.push({ sec: ending, label: secs[ending].name });
+    return plan;
+  }
+
+  // Where a jump to section `sec` lands: its place in the practice order, or
+  // (for extra sections such as a second tihai) a one-off plan that plays it
+  // and stops. The theme jumps back to the very start.
+  function jumpTarget(sec){
+    const plan = buildPlan();
+    const step = plan.findIndex(p => p.sec === sec);
+    if (step >= 0) return { plan, step };
+    return { plan: [{ sec, label: kayda.sections[sec].name }], step: 0 };
+  }
+
+  function nextKaydaBeat(beatNumber, time){
+    if (!kayda || !kPlan.length) return null;
+    if (beatNumber === 0){
+      if (kPending){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
+      kStarted = true;
+    }
+    if (!kStarted || kPos.step >= kPlan.length) return null;
+    const step = kPlan[kPos.step];
+    const k = { step: kPos.step, sec: step.sec, beat: kPos.beat, plan: kPlan };
+    kPos.beat++;
+    if (kPos.beat >= kayda.sections[step.sec].beats.length){
+      kPos = { step: kPos.step + 1, beat: 0 };
+      if (kPos.step >= kPlan.length) kEndTime = time + secondsPerBeat() * 0.9;
+    }
+    return k;
+  }
+
+  function resetKaydaRun(){
+    kStarted = false;
+    kEndTime = null;
+    kShown = null;
+    kFinished = false;
+    if (kayda && kPos.step >= kPlan.length) kPos = { step: 0, beat: 0 };
+    if (kayda) renderKaydaIdle();
+  }
+
+  // Stopping (by the user or a taal change) restarts the section that was
+  // on screen from its first beat next time; a queued jump is taken now.
+  function kaydaStopped(){
+    if (!kayda) return;
+    kEndTime = null;
+    kStarted = false;
+    if (kPending){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
+    else if (kShown){ kPlan = kShown.plan; kPos = { step: kShown.step, beat: 0 }; }
+    else kPos = { step: kPos.step, beat: 0 };
+    kShown = null;
+    renderKaydaIdle();
+  }
+
+  function finishKayda(){
+    stopPlayback(false);
+    kPlan = buildPlan();
+    kPos = { step: 0, beat: 0 };
+    kFinished = true;
+    renderKaydaIdle();
+  }
+
+  function requestJump(target){
+    if (isPlaying){
+      kPending = target;
+      renderKaydaStatus(kShown);
+      renderKaydaNav(kShown);
+    } else {
+      kPlan = target.plan;
+      kPos = { step: target.step, beat: 0 };
+      kFinished = false;
+      renderKaydaIdle();
+    }
+  }
+
+  // ---------- Kayda rendering ----------
+  function bolHtml(group){
+    const esc = group.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return esc.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  }
+
+  function buildKaydaGrid(sec){
+    const key = `${sec}|${currentTaalKey}`;
+    if (key === kGridKey) return;
+    kGridKey = key;
+    const beats = kayda.sections[sec].beats;
+    const n = cycleLen();
+    const rowLen = gridRowLen();
+    // Vibhags within a row are separated by a narrow empty column, so the
+    // row reads as its sections (4 + 4 in Teentaal). Spacer elements fill
+    // those columns; kCells holds only the beat cells.
+    const spacerCols = new Set();
+    for (let c = 1; c < rowLen; c++) if (beatTable[c % n].isVibhagStart) spacerCols.add(c);
+    const tracks = [];
+    for (let c = 0; c < rowLen; c++){
+      if (spacerCols.has(c)) tracks.push("var(--kayda-vibhag-gap)");
+      tracks.push("minmax(0, 1fr)");
+    }
+    kEls.grid.style.gridTemplateColumns = tracks.join(" ");
+    kEls.grid.innerHTML = "";
+    kCells = beats.map((group, i) => {
+      const pos = i % n;
+      const info = beatTable[pos];
+      if (spacerCols.has(i % rowLen)){
+        const gap = document.createElement("div");
+        gap.className = "kayda-gap";
+        kEls.grid.appendChild(gap);
+      }
+      const cell = document.createElement("div");
+      cell.className = "kayda-cell";
+      if (info.accent === "sam") cell.classList.add("sam");
+      if (info.accent === "khali") cell.classList.add("khali");
+      let mark = "";
+      if (info.isVibhagStart){
+        mark = info.accent === "sam" ? "X" : (info.accent === "khali" ? "O" : String(info.vibhagIndex + 1));
+      }
+      cell.innerHTML = (mark ? `<span class="mark">${mark}</span>` : "") + bolHtml(group);
+      kEls.grid.appendChild(cell);
+      return cell;
+    });
+  }
+
+  function renderKaydaNav(k){
+    const activeSec = k ? k.sec : (kPlan[kPos.step] || {}).sec;
+    const pendingSec = kPending ? kPending.plan[kPending.step].sec : null;
+    kEls.nav.innerHTML = "";
+    const restart = document.createElement("button");
+    restart.type = "button";
+    restart.className = "kayda-chip restart";
+    restart.textContent = "⟲ Restart";
+    restart.title = "Back to the start (theme twice)";
+    restart.addEventListener("click", ()=>{ restart.blur(); requestJump({ plan: buildPlan(), step: 0 }); });
+    kEls.nav.appendChild(restart);
+    kayda.sections.forEach((s, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "kayda-chip";
+      b.textContent = shortName(s);
+      b.title = `${s.name} — ${s.beats.length} beats`;
+      if (i === activeSec && !kFinished) b.classList.add("active");
+      if (i === pendingSec) b.classList.add("pending");
+      b.addEventListener("click", ()=>{ b.blur(); requestJump(jumpTarget(i)); });
+      kEls.nav.appendChild(b);
+    });
+  }
+
+  function renderKaydaStatus(k){
+    const nextOf = (plan, step) => (plan[step + 1] ? plan[step + 1].label : "end");
+    let html;
+    if (kPending && isPlaying){
+      const now = k ? k.plan[k.step].label : "Lead-in";
+      html = `<b>${now}</b> <span class="dim">· switching to</span> <b>${kPending.plan[kPending.step].label}</b> <span class="dim">at the next sam</span>`;
+    } else if (k){
+      html = `<b>${k.plan[k.step].label}</b> <span class="dim">· next: ${nextOf(k.plan, k.step)}</span>`;
+    } else if (isPlaying){
+      html = `<span class="dim">Lead-in —</span> <b>${kPlan[kPos.step].label}</b> <span class="dim">starts on sam</span>`;
+    } else if (kFinished){
+      html = `<span class="dim">Finished. Press Start to play it again from the theme.</span>`;
+    } else {
+      const step = kPlan[kPos.step];
+      html = `<span class="dim">Ready:</span> <b>${step ? step.label : ""}</b> <span class="dim">· press Start (Space)</span>`;
+    }
+    kEls.status.innerHTML = html;
+  }
+
+  function renderKaydaBeat(k){
+    if (!kayda) return;
+    const prevStep = kShown ? kShown.step : -1;
+    if (k){
+      buildKaydaGrid(k.sec);
+      kCells.forEach((c, i) => {
+        c.classList.toggle("current", i === k.beat);
+        c.classList.toggle("played", i < k.beat);
+      });
+    }
+    const changed = !k || !kShown || k.step !== prevStep || k.plan !== kShown.plan;
+    kShown = k;
+    if (changed){
+      renderKaydaStatus(k);
+      renderKaydaNav(k);
+    }
+  }
+
+  function renderKaydaIdle(){
+    if (!kayda) return;
+    kGridKey = "";
+    const step = kPlan[kPos.step] || kPlan[0];
+    if (step) buildKaydaGrid(step.sec);
+    kCells.forEach(c => c.classList.remove("current", "played"));
+    renderKaydaStatus(null);
+    renderKaydaNav(null);
+  }
+
+  function showKaydaView(view){
+    kEls.empty.hidden = view !== "empty";
+    kEls.loaded.hidden = view !== "loaded";
+    kEls.editor.hidden = view !== "editor";
+  }
+
+  function setKaydaMsg(text, isError){
+    kEls.msg.textContent = text || "";
+    kEls.msg.classList.toggle("error", !!isError);
+  }
+
+  // ---------- Loading ----------
+  function applyKayda(k, setTempo){
+    if (isPlaying) stopPlayback(false);
+    kayda = k;
+    localStorage.setItem("tablaKayda", JSON.stringify(k));
+    if (k.taalKey && TAALS[k.taalKey] && k.taalKey !== currentTaalKey) selectTaal(k.taalKey);
+    if (setTempo && k.tempo) setBpm((k.tempo.min + k.tempo.max) / 2);
+    kPlan = buildPlan();
+    kPos = { step: 0, beat: 0 };
+    kPending = null;
+    kFinished = false;
+    kEls.title.textContent = k.title;
+    const taalName = k.taalKey && TAALS[k.taalKey] ? TAALS[k.taalKey].name : "Taal not set";
+    const tempo = k.tempo ? ` · ${k.tempo.min === k.tempo.max ? k.tempo.min : `${k.tempo.min}–${k.tempo.max}`} BPM` : "";
+    const nVar = k.sections.filter(s => s.type === "variation" || s.type === "other").length;
+    kEls.sub.textContent = `${taalName}${tempo} · ${nVar} variation${nVar === 1 ? "" : "s"}`;
+    showKaydaView("loaded");
+    renderKaydaIdle();
+  }
+
+  let pdfjsPromise = null;
+  function loadPdfJs(){
+    if (!pdfjsPromise){
+      pdfjsPromise = import("./vendor/pdfjs/pdf.min.mjs").then(lib => {
+        lib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", document.baseURI).href;
+        return lib;
+      });
+      pdfjsPromise.catch(() => { pdfjsPromise = null; });
+    }
+    return pdfjsPromise;
+  }
+
+  async function loadKaydaFile(file){
+    if (!file) return;
+    if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf"){
+      showKaydaView("empty");
+      setKaydaMsg(`"${file.name}" isn't a PDF.`, true);
+      return;
+    }
+    showKaydaView("empty");
+    setKaydaMsg(`Reading "${file.name}"…`);
+    let k;
+    try {
+      const lib = await loadPdfJs();
+      const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+      k = await KP.parsePdf(doc, file.name);
+    } catch (e){
+      console.error("Kayda PDF error", e);
+      setKaydaMsg("Couldn't read that PDF. " + (location.protocol === "file:" ? "Open the page through a web server (npm run dev), not as a file." : "It may be damaged or password-protected."), true);
+      return;
+    }
+    if (!k.sections.length){
+      setKaydaMsg("No bols found in that PDF — it may be a scanned image, which has no readable text. You can type the bols in instead.", true);
+      return;
+    }
+    setKaydaMsg("");
+    const problems = KP.validate(k, k.taalKey && TAALS[k.taalKey] ? totalBeats(TAALS[k.taalKey]) : cycleLen());
+    if (problems.length) openKaydaEditor(k, true);
+    else applyKayda(k, true);
+  }
+
+  // ---------- Review / edit ----------
+  function editorKayda(){
+    const taalKey = kEls.edTaal.value || null;
+    const a = parseInt(kEls.edMin.value, 10), b = parseInt(kEls.edMax.value, 10);
+    let tempo = null;
+    if (a > 0 || b > 0){
+      const lo = a > 0 ? a : b, hi = b > 0 ? b : a;
+      tempo = { min: Math.min(lo, hi), max: Math.max(lo, hi) };
+    }
+    return {
+      title: kEls.edTitle.value.trim() || "Kayda",
+      taalKey,
+      tempo,
+      sections: KP.fromText(kEls.edText.value)
+    };
+  }
+
+  function refreshEditorProblems(){
+    const k = editorKayda();
+    const n = k.taalKey && TAALS[k.taalKey] ? totalBeats(TAALS[k.taalKey]) : cycleLen();
+    const problems = KP.validate(k, n);
+    kEls.problems.innerHTML = problems.map(p => `<li>${bolHtml(p)}</li>`).join("");
+    kEls.edApply.disabled = !k.sections.length;
+  }
+
+  function openKaydaEditor(k, isNew){
+    if (isPlaying) stopPlayback(false);
+    kEditorIsNew = isNew;
+    kEls.edTaal.innerHTML = `<option value="">— choose —</option>` +
+      Object.keys(TAALS).map(key => `<option value="${key}">${TAALS[key].name} (${totalBeats(TAALS[key])} beats)</option>`).join("");
+    kEls.edTaal.value = k.taalKey && TAALS[k.taalKey] ? k.taalKey : "";
+    kEls.edTitle.value = k.title || "";
+    kEls.edMin.value = k.tempo ? k.tempo.min : "";
+    kEls.edMax.value = k.tempo ? k.tempo.max : "";
+    const n = k.taalKey && TAALS[k.taalKey] ? totalBeats(TAALS[k.taalKey]) : cycleLen();
+    const rowLen = n <= 8 ? n : (n % 2 === 0 ? n / 2 : n);
+    kEls.edText.value = k.sections.length ? KP.toText(k, rowLen) : "# Theme\n";
+    showKaydaView("editor");
+    refreshEditorProblems();
+  }
+
+  kEls.edText.addEventListener("input", refreshEditorProblems);
+  kEls.edTaal.addEventListener("change", refreshEditorProblems);
+  kEls.edApply.addEventListener("click", ()=>{
+    const k = editorKayda();
+    if (!k.sections.length) return;
+    applyKayda(k, kEditorIsNew);
+  });
+  kEls.edCancel.addEventListener("click", ()=>{
+    if (kayda){ showKaydaView("loaded"); renderKaydaIdle(); }
+    else showKaydaView("empty");
+  });
+  kEls.edit.addEventListener("click", ()=> openKaydaEditor(kayda, false));
+  kEls.typeIn.addEventListener("click", ()=>{
+    setKaydaMsg("");
+    openKaydaEditor({ title: "", taalKey: currentTaalKey, tempo: null, sections: [] }, true);
+  });
+  kEls.close.addEventListener("click", ()=>{
+    if (isPlaying) stopPlayback(false);
+    kayda = null;
+    kPlan = [];
+    kPending = null;
+    kGridKey = "";
+    localStorage.removeItem("tablaKayda");
+    setKaydaMsg("");
+    showKaydaView("empty");
+  });
+  kEls.file.addEventListener("change", ()=>{
+    loadKaydaFile(kEls.file.files[0]);
+    kEls.file.value = ""; // allow choosing the same file again
+  });
+
+  // Drop a PDF anywhere on the page.
+  let dragDepth = 0;
+  const hasFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+  document.addEventListener("dragenter", e => {
+    if (!hasFiles(e)) return;
+    dragDepth++;
+    document.body.classList.add("kayda-dragging");
+  });
+  document.addEventListener("dragleave", e => {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) document.body.classList.remove("kayda-dragging");
+  });
+  document.addEventListener("dragover", e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  document.addEventListener("drop", e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    document.body.classList.remove("kayda-dragging");
+    loadKaydaFile(e.dataTransfer.files[0]);
+    kEls.panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+
+  function restoreKayda(){
+    try {
+      const saved = JSON.parse(localStorage.getItem("tablaKayda") || "null");
+      if (saved && Array.isArray(saved.sections) && saved.sections.length){
+        applyKayda(saved, false);
+        return;
+      }
+    } catch (e) { /* corrupt entry: ignore */ }
+    showKaydaView("empty");
+  }
+
   // ---------- Build info ----------
   // The site deploys straight from main (no build step), so the latest
   // commit on main is exactly what is being served. Fetch its hash and
@@ -655,6 +1109,7 @@
   setBpm(bpm);
   setVolume(volume*100);
   setMuted(muted);
+  restoreKayda();
 
   ensureAudio();
   showBuildInfo();
