@@ -549,10 +549,49 @@
     renderBeat(currentBeatNumber); // before scheduler() advances past the first beat
     scheduler();
     rafID = requestAnimationFrame(uiLoop);
+    syncWakeLock();
+    showBols();
+  }
+
+  // Keep the screen on while playing, in browsers that support it: the
+  // player's hands are on the drum. The browser drops the lock whenever the
+  // page is hidden, so it is asked for again on return.
+  let wakeLock = null, wakeBusy = false;
+  async function syncWakeLock(){
+    if (!navigator.wakeLock || wakeBusy) return;
+    wakeBusy = true;
+    try {
+      let want;
+      while ((want = isPlaying && !document.hidden) !== !!wakeLock){
+        if (want){
+          const lock = await navigator.wakeLock.request("screen");
+          wakeLock = lock;
+          lock.addEventListener("release", ()=>{ if (wakeLock === lock) wakeLock = null; });
+        } else {
+          const lock = wakeLock;
+          wakeLock = null;
+          await lock.release();
+        }
+      }
+    } catch (e) { /* refused, e.g. battery saver: carry on without it */ }
+    wakeBusy = false;
+  }
+  document.addEventListener("visibilitychange", syncWakeLock);
+
+  // On Start, scroll the bols into view if any are hidden behind the bottom
+  // bar or above the screen, keeping as much as possible of what is above.
+  function showBols(){
+    if (!kayda || !kEls.grid.clientHeight) return;
+    const bottom = dock.getBoundingClientRect().top - 12;
+    const grid = kEls.grid.getBoundingClientRect();
+    const top = kEls.status.getBoundingClientRect().top - 8;
+    if (top >= 0 && grid.bottom <= bottom) return;
+    window.scrollBy({ top: Math.min(top, grid.bottom - bottom), behavior: "smooth" });
   }
 
   function stopPlayback(silent){
     isPlaying = false;
+    syncWakeLock();
     if (timerID) clearTimeout(timerID);
     if (rafID) cancelAnimationFrame(rafID);
     beatQueue = [];
@@ -690,7 +729,7 @@
     let len = n <= 8 ? n : (n % 2 === 0 ? n / 2 : n);
     const width = kEls.grid.clientWidth;
     if (!width) return len; // hidden (folded or editing): keep the default
-    // Halve the row (at a vibhag boundary) until the widest bol fits on one
+    // Shorten the row (at a vibhag boundary) until the widest bol fits on one
     // line. Counts the column gaps and the wider gaps at vibhag bars.
     const minCell = widestBolWidth(sec);
     const gs = getComputedStyle(kEls.grid);
@@ -701,30 +740,61 @@
       for (let c = 1; c < cols; c++) if (beatTable[c % n].isVibhagStart) bars++;
       return cols * minCell + (cols - 1) * colGap + bars * (barGap + colGap) <= width;
     };
-    while (!fits(len) && len % 2 === 0 && beatTable[len / 2] && beatTable[len / 2].isVibhagStart) len /= 2;
+    // The next shorter row that divides the cycle only at vibhag boundaries
+    // (8 to 4 in Teentaal, 6 to 4 in Ektaal); 0 if there is none.
+    const shorter = from => {
+      for (let d = from - 1; d > 1; d--){
+        if (n % d === 0 && beatTable.every((b, i) => i % d !== 0 || b.isVibhagStart)) return d;
+      }
+      return 0;
+    };
+    while (!fits(len) && shorter(len)) len = shorter(len);
     return len;
   }
 
   // Width of the widest bol group in a section, measured in a hidden cell so
   // it uses the cell's real font, padding and border (which differ on
   // phones). Cached per kayda, section and font size.
-  let widestCache = { key: null, px: 0 };
+  let widestCache = { kayda: null, px: {}, pad: 0, font: 0 };
   function widestBolWidth(sec){
     const probe = document.createElement("div");
     probe.className = "kayda-cell";
     probe.style.cssText = "position:absolute;visibility:hidden;left:0;top:0;width:auto;white-space:nowrap";
     kEls.grid.appendChild(probe);
     const key = `${sec}|${getComputedStyle(probe).fontSize}`;
-    if (widestCache.key !== key || widestCache.kayda !== kayda){
+    const ps = getComputedStyle(probe);
+    if (widestCache.kayda !== kayda) widestCache = { kayda, px: {} };
+    widestCache.font = parseFloat(ps.fontSize);
+    widestCache.pad = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"]
+      .reduce((sum, p) => sum + parseFloat(ps[p]), 0);
+    if (widestCache.px[key] === undefined){
       let px = 0;
       for (const group of kayda.sections[sec].beats){
         probe.innerHTML = bolHtml(group);
         px = Math.max(px, probe.getBoundingClientRect().width);
       }
-      widestCache = { key, kayda, px: Math.ceil(px) };
+      widestCache.px[key] = Math.ceil(px);
     }
     probe.remove();
-    return widestCache.px;
+    return widestCache.px[key];
+  }
+
+  // Phones: the largest text (up to 17px) at which the kayda's widest bol
+  // still fits its cell. The same for every section, so it doesn't change
+  // while playing. Only the phone styles use --bol-size.
+  function fitBolSize(rowLen){
+    const width = kEls.grid.clientWidth;
+    if (!width) return;
+    const widest = Math.max(...kayda.sections.map((s, i) => widestBolWidth(i)));
+    const gs = getComputedStyle(kEls.grid);
+    const colGap = parseFloat(gs.columnGap) || 0;
+    const barGap = parseFloat(gs.getPropertyValue("--kayda-vibhag-gap")) || 0;
+    let bars = 0;
+    for (let c = 1; c < rowLen; c++) if (beatTable[c % cycleLen()].isVibhagStart) bars++;
+    const cell = (width - (rowLen - 1) * colGap - bars * (barGap + colGap)) / rowLen;
+    const { font, pad } = widestCache;
+    const size = Math.min(17, font * (cell - pad - 2) / (widest - pad));
+    if (size > font) kEls.grid.style.setProperty("--bol-size", `${size.toFixed(1)}px`);
   }
 
   function shortName(sec){
@@ -952,7 +1022,9 @@
   }
 
   function buildKaydaGrid(sec){
+    kEls.grid.style.removeProperty("--bol-size"); // measure at the normal size
     const rowLen = gridRowLen(sec);
+    fitBolSize(rowLen);
     const key = `${sec}|${currentTaalKey}|${rowLen}`;
     if (key === kGridKey) return;
     kGridKey = key;
@@ -1070,7 +1142,7 @@
       html = `<span class="dim">Finished. Press Start to play it again from the theme.</span>`;
     } else {
       const step = kPlan[kPos.step];
-      html = `<span class="dim">Ready:</span> <b>${step ? step.label : ""}</b> <span class="dim">· press Start (Space)</span>`;
+      html = `<span class="dim">Ready:</span> <b>${step ? step.label : ""}</b> <span class="dim">· press Start<span class="key-hint"> (Space)</span></span>`;
     }
     kEls.status.innerHTML = html;
   }
@@ -1432,7 +1504,8 @@
       // "Theme · 1 of 2", "Theme (after V5)": the extra detail is dropped on
       // phones to fit; the Kayda panel still shows it.
       const m = /^(.*?)( · \d+ of \d+| \(after .*\)| · [A-Za-z][^·]*)$/.exec(step.label);
-      const label = m ? `${bolHtml(m[1])}<span class="dock-extra">${bolHtml(m[2])}</span>` : bolHtml(step.label);
+      const label = (m ? `${bolHtml(m[1])}<span class="dock-extra">${bolHtml(m[2])}</span>` : bolHtml(step.label))
+        .replace(/^Variation (?=\d)/, 'V<span class="dock-extra">ariation </span>'); // "V1" on phones
       dockStatus.innerHTML = `<b>${label}</b> · ${q.k.beat + 1}/${len}`;
     } else if (kayda && isPlaying && !kStarted){
       dockStatus.textContent = "Lead-in";

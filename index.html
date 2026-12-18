@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tabla Taal Metronome</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23e0a836'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='60' font-weight='bold' text-anchor='middle' dominant-baseline='central' fill='%231b1512'%3EX%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=2.5.0">
+<link rel="stylesheet" href="style.css?v=2.6.0">
 </head>
 <body>
 <div class="page">
@@ -102,8 +102,7 @@
   </section>
 
   <footer>
-    <div class="footer-version">v1.1.0</div>
-    Theka syllables shown are simplified, commonly-taught versions for practice &mdash; gharana traditions vary. Space bar toggles start/stop; M mutes.
+    Theka syllables shown are simplified, commonly-taught versions for practice &mdash; gharana traditions vary. <span class="key-hint">Space bar toggles start/stop; M mutes.</span>
     <div class="build-info" id="buildInfo"></div>
   </footer>
 </div>
@@ -114,7 +113,7 @@
   <div class="dock-inner">
     <button type="button" class="play-btn dock-play" id="dockPlay">Start</button>
     <div class="dock-mid">
-    <div class="dock-group" title="Tempo">
+    <div class="dock-group dock-tempo" title="Tempo">
       <button type="button" class="step-btn" id="dockBpmHalf" title="Half tempo">&divide;2</button>
       <button type="button" class="step-btn" id="dockBpmDown5">&minus;5</button>
       <button type="button" class="step-btn" id="dockBpmDown">&minus;</button>
@@ -123,7 +122,7 @@
       <button type="button" class="step-btn" id="dockBpmUp5">&plus;5</button>
       <button type="button" class="step-btn" id="dockBpmDouble" title="Double tempo">&times;2</button>
     </div>
-    <div class="dock-group" title="Volume">
+    <div class="dock-group dock-volume" title="Volume">
       <button type="button" class="step-btn" id="dockVolDown">&minus;</button>
       <span class="dock-value" id="dockVol">80%</span>
       <button type="button" class="step-btn" id="dockVolUp">&plus;</button>
@@ -136,6 +135,6 @@
 </div>
 
 <script src="kayda-parser.js?v=1.5.0" defer></script>
-<script src="app.js?v=2.5.0" defer></script>
+<script src="app.js?v=2.6.0" defer></script>
 </body>
 </html>
