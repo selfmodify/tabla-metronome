@@ -333,7 +333,65 @@
     osc.stop(time + 0.32);
   }
 
+  // ---------- Recorded tabla strokes ----------
+  // tabla-sounds.js holds a recording of some strokes; they replace the
+  // synthesized ones for the bols below. A bol made of strokes on both drums
+  // can be played as two recordings at once.
+  const RECORDED = {
+    Dha: ["Dha"], Tin: ["Tin"], Na: ["Na"], Ta: ["Na"], Ge: ["Ge"], Dhin: ["Tin", "Ge"]
+  };
+  const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"] };
+  const strokeBuffers = {};
+  let ringing = []; // strokes still sounding: { gain, drums, end }
+
+  function loadStrokes(){
+    const s = document.createElement("script");
+    s.src = "tabla-sounds.js?v=1.0.0";
+    s.onload = () => {
+      const decoder = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
+      Object.entries(window.TABLA_SOUNDS).forEach(([stroke, base64]) => {
+        const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+        decoder.decodeAudioData(bytes.buffer, buffer => { strokeBuffers[stroke] = buffer; },
+          e => console.error(`Could not decode the recording of ${stroke}`, e));
+      });
+    };
+    document.head.appendChild(s); // if it fails to load, the synthesized strokes stay
+  }
+  if (document.readyState === "complete") loadStrokes();
+  else window.addEventListener("load", loadStrokes);
+
+  // Returns false if this bol has no recording (yet).
+  function playRecorded(bol, accent, time){
+    const strokes = RECORDED[bol];
+    if (!strokes || !strokes.every(s => strokeBuffers[s])) return false;
+    // Striking a drum stops what it was sounding.
+    const struck = strokes.flatMap(s => STROKE_DRUMS[s]);
+    ringing = ringing.filter(r => {
+      if (r.end <= time) return false;
+      if (!r.drums.every(d => struck.includes(d))) return true;
+      r.gain.gain.setTargetAtTime(0, time, 0.012);
+      return false;
+    });
+    // Set to peak slightly below the synthesized strokes.
+    const level = accent === "sam" ? 0.95 : accent === "tali" ? 0.84 : 0.76;
+    strokes.forEach(s => {
+      const source = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+      source.buffer = strokeBuffers[s];
+      gain.gain.value = level;
+      source.connect(gain).connect(masterGain);
+      source.start(time);
+      ringing.push({ gain, drums: STROKE_DRUMS[s], end: time + source.buffer.duration });
+    });
+    return true;
+  }
+
+  function silenceStrokes(){
+    ringing.forEach(r => r.gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.03));
+    ringing = [];
+  }
+
   function playBol(bol, accent, time){
+    if (playRecorded(bol, accent, time)) return;
     const spec = BOL_SOUNDS[(bol || "").toLowerCase()];
     if (!spec){ playClick(accent, time); return; }
     let mult = 1.0;
@@ -496,10 +554,12 @@
       latest = beatQueue.shift();
     }
     if (latest){
+      handsBeat = latest;
       renderBeat(latest.beatNumber);
       renderKaydaBeat(latest.k);
       renderDockStatus(latest);
     }
+    drawHands(now);
     const elapsed = elapsedAccum + (now - playbackStartCtxTime);
     elapsedEl.textContent = formatTime(elapsed);
     if (kEndTime !== null && now >= kEndTime){
@@ -600,7 +660,79 @@
     dockStatus.textContent = "";
     if (!silent) { updateStatsIdle(); }
     kaydaStopped();
+    silenceStrokes();
+    restHands();
   }
+
+  // ---------- Hand positions ----------
+  // 3D hands playing the theka. hand-view.js (code and movements, 100 KB) is
+  // fetched only when this is first switched on.
+  const handsToggle = document.getElementById("handsToggle");
+  const handsViewBtn = document.getElementById("handsView");
+  const handsBox = document.getElementById("handsBox");
+  const handsNote = document.getElementById("handsNote");
+  let hands = null, handsOn = false, handsBeat = null, handsLoading = null, handsPlayer = false;
+
+  function drawHands(now){
+    if (!hands || !handsOn) return;
+    const bols = TAALS[currentTaalKey].bols;
+    // The hand lifts before the beat, so it needs the next bol as well.
+    const next = beatQueue.length ? beatQueue[0]
+      : (kEndTime === null ? { beatNumber: currentBeatNumber, time: nextNoteTime } : null);
+    const prev = handsBeat;
+    const from = prev ? prev.time : (next ? next.time - secondsPerBeat() : now);
+    const beat = next ? Math.max(.05, next.time - from) : secondsPerBeat();
+    hands.draw(prev && bols[prev.beatNumber], next && bols[next.beatNumber], Math.max(0, now - from), next ? next.time - now : 1, beat);
+    const bol = prev ? bols[prev.beatNumber] : "";
+    const note = !bol ? "" : `<b>${bol}</b>${hands.knows(bol) ? "" : " · not recorded yet, so the hands rest"}`;
+    if (handsNote.innerHTML !== note) handsNote.innerHTML = note;
+  }
+
+  function restHands(){
+    handsBeat = null;
+    handsNote.textContent = "";
+    if (hands && handsOn) hands.rest();
+  }
+
+  function loadHands(){
+    if (!handsLoading){
+      handsLoading = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "hand-view.js?v=1.1.0";
+        s.onload = resolve;
+        s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
+        document.head.appendChild(s);
+      });
+    }
+    return handsLoading;
+  }
+
+  async function showHands(on){
+    handsOn = on;
+    handsToggle.checked = on;
+    handsBox.hidden = handsViewBtn.hidden = !on;
+    if (!on) return;
+    try {
+      await loadHands();
+      if (!hands) hands = window.HandView.create(document.getElementById("handsCanvas"));
+      if (!isPlaying) restHands();
+    } catch (e){
+      console.error(e);
+      handsNote.textContent = "Couldn't load the hands. Check your connection, then untick and tick the box.";
+    }
+  }
+  handsToggle.addEventListener("change", ()=>{
+    localStorage.setItem("tablaShowHands", handsToggle.checked);
+    showHands(handsToggle.checked);
+    handsToggle.blur(); // so Space starts and stops
+  });
+  handsViewBtn.addEventListener("click", ()=>{
+    handsPlayer = !handsPlayer;
+    if (hands) hands.view(handsPlayer ? "player" : "front");
+    handsViewBtn.textContent = handsPlayer ? "Front view" : "Player's view";
+    handsViewBtn.blur();
+  });
+  if (localStorage.getItem("tablaShowHands") === "true") showHands(true);
 
   function togglePlayback(){
     if (isPlaying) stopPlayback(false);

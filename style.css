@@ -386,6 +386,14 @@ header h1{
 .beat-toolbar .tempo-presets .preset-btn:hover{ color:var(--text); }
 .beat-toolbar .tempo-presets .preset-btn.active{ background:var(--panel); color:var(--gold); }
 
+/* Hand positions: the checkbox under the circles, and the 3D view it opens. */
+.hands-row{ display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px 16px; min-height:32px; margin-top:8px; }
+.hands-view{ position:relative; margin-top:8px; background:var(--bg2); border:1px solid var(--panel-border); border-radius:12px; overflow:hidden; }
+.hands-view[hidden]{ display:none; }
+.hands-view canvas{ display:block; width:100%; height:360px; cursor:grab; touch-action:pan-y; }
+.hands-note{ position:absolute; left:12px; top:8px; font-size:.85rem; color:var(--text-dim); pointer-events:none; }
+.hands-note b{ color:var(--gold); font-size:1.2rem; }
+
 /* Sound choice: a segmented control. */
 .sound-selector{
   flex: 0 0 auto;
@@ -623,6 +631,7 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
   .beat-toolbar .tempo-presets .preset-btn{ flex:1 1 0; padding:4px 2px; }
   .kayda-cell{ font-size:var(--bol-size, .68rem); padding-left:2px; padding-right:2px; }
   .kayda-status{ min-height:3rem; } /* room for two lines, so the bols don't move */
+  .hands-view canvas{ height:250px; }
 }
 /* Small phones (360px): slimmer margins and gaps so four bols such as
    "DhaSGheGhe" still fit a row without breaking. */
