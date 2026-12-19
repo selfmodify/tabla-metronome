@@ -107,8 +107,8 @@
   // its middle line, half its width and height, depth of its middle (metres),
   // number of strands, and how far round a strand runs as it crosses the rope.
   const ROPES = [
-    { R: .0688, a: .0078, b: .0108, deep: .0105, strands: 30, twist: .27 },
-    { R: .1022, a: .0075, b: .0085, deep: .0085, strands: 46, twist: .17 }
+    { R: .0679, a: .0068, b: .0096, deep: .0098, strands: 30, twist: .27 },
+    { R: .1008, a: .0061, b: .0074, deep: .0076, strands: 78, twist: .13 }
   ];
   const unit = a => mul(a, 1 / Math.hypot(...a));
   const rgb = (c, f = 1, add = 0) => `rgb(${c.map(x => Math.round(clamp(x * f + add, 0, 255))).join()})`;
@@ -297,14 +297,14 @@
     for (let i = 8; i >= 0; i--) fill(disc(add(d.c, mul(d.n, -rope.deep * i / 8)), d.r * (dayan ? .84 : .91) + (i ? .004 : 0)), rgb([196, 168, 124], .95 - i * .07));
     const STEPS = coarse ? 6 : 26, step = TAU / rope.strands;
     // Across a strand: the dark groove, then round to the next one.
-    const ROUND = [[0, .4], [.07, .5], [.2, .82], [.38, 1.04], [.52, 1.1], [.7, 1.02], [.88, .78], [1, .5]];
+    const ROUND = [[0, .62], [.07, .7], [.2, .9], [.38, 1.02], [.52, 1.06], [.7, 1], [.88, .87], [1, .68]];
     const order = Array.from({ length: rope.strands }, (_, i) => i * step).sort((a, b) => pr(onRope(b, .5))[2] - pr(onRope(a, .5))[2]);
     for (const t of order) for (let j = 0; j < STEPS; j++){
       const q0 = j / STEPS, q1 = (j + 1) / STEPS, q = (q0 + q1) / 2, f = .42 + .68 * diffuse(ropeNormal(t + step / 2 + (q - .5) * rope.twist, q));
       const s0 = t + (q0 - .5) * rope.twist, s1 = t + (q1 - .5) * rope.twist;
       if (!ropeFaces((s0 + s1 + step) / 2, q)) continue;
       const A = [0, .5, 1].map(u => pr(onRope(s0 + u * step, q0))), B = [0, .5, 1].map(u => pr(onRope(s1 + u * step, q1)));
-      blendFill([...A, B[2], B[1], B[0]], A[0], A[2], [B[0][0] - A[0][0], B[0][1] - A[0][1]], ROUND.map(([s, shade]) => [s, rgb([226, 202, 160], f * shade)]));
+      blendFill([...A, B[2], B[1], B[0]], A[0], A[2], [B[0][0] - A[0][0], B[0][1] - A[0][1]], ROUND.map(([s, shade]) => [s, rgb([224, 205, 172], f * shade)]));
     }
     // The bayan's straps loop over its rope.
     if (!dayan) for (let i = 0; i < STRAPS; i++){
@@ -360,6 +360,83 @@
   const ELBOWS = [[-0.085, -0.038, -0.42], [0.318, 0.065, -0.168]];
   const forearmOf = (P, k) => unit(add(unit(sub(P[0], mul(add(P[9], P[13]), .5))), mul(unit(sub(ELBOWS[k], P[0])), .9)));
   const BACK = [0, 1].map(k => Math.sign(dot(backOf(points(DATA.rest[k])), DATA.drums[k].n)) || 1);
+  // The left hand was partly hidden from the cameras: its palm was tracked
+  // bobbing by a couple of cm around each stroke, and its fingers changing
+  // length. Its palm is steadied and its fingers get one length each, while the
+  // fingertips stay where they were, so they land in the same places.
+  {
+    const PALM = [0, 1, 5, 9, 13, 17], FINGERS = [1, 5, 9, 13, 17], HOLD = .012; // seconds
+    const long = a => Math.hypot(...a);
+    const takes = [];
+    const calm = name => /Ki/.test(name) ? .03 : .07; // seconds; for Ki the whole palm comes down
+    for (const name in DATA.clips) if (DATA.clips[name][1]) takes.push({ v: DATA.clips[name][1], calm: calm(name), dt: 1 / DATA.fps, hits: [DATA.pre] });
+    for (const name in FLOW) for (const t of FLOW[name][1] || []) takes.push({ v: t.v, calm: calm(name), dt: t.d / (t.v.length - 1), hits: [0, t.v.length - 1] });
+    const all = takes.flatMap(t => t.v.map(points));
+    const lengths = Array.from({ length: 21 }, (_, j) => j % 4 === 1 || !j ? 0 : all.reduce((s, P) => s + long(sub(P[j], P[j - 1])), 0) / all.length);
+    const blur = (poses, i, j, width, dt) => {
+      let sum = [0, 0, 0], weight = 0;
+      for (let n = Math.max(0, i - 20); n <= Math.min(poses.length - 1, i + 20); n++){
+        const w = Math.exp(-.5 * ((n - i) * dt / width) ** 2);
+        sum = add(sum, mul(poses[n][j], w)); weight += w;
+      }
+      return mul(sum, 1 / weight);
+    };
+    const settle = (poses, i, { calm, dt, hits }, bulges) => {
+      const P = poses[i].map(p => [...p]), out = P.map(p => [...p]);
+      for (const j of PALM) out[j] = blur(poses, i, j, calm, dt);
+      for (const f of FINGERS){
+        // The tips lose only their flicker, and nothing at a landing.
+        const still = Math.min(1, ...hits.map(h => Math.abs(i - h) * dt / .05)), tip = add(mul(P[f + 3], 1 - still), mul(blur(poses, i, f + 3, HOLD, dt), still));
+        const [knuckle, reach] = [out[f], sub(tip, out[f])], span = long(reach), L = [1, 2, 3].map(m => lengths[f + m]), full = L[0] + L[1] + L[2], easy = .92 * full,
+          bent = span < easy ? span : full - (full - easy) * Math.exp((easy - span) / (full - easy)); // a finger never straightens with a snap
+        // Both joints curl together, the last one less, as far as the distance asks.
+        const curl = a => [[0, 0], [L[0], 0], [L[0] + L[1] * Math.cos(a), L[1] * Math.sin(a)], [L[0] + L[1] * Math.cos(a) + L[2] * Math.cos(1.7 * a), L[1] * Math.sin(a) + L[2] * Math.sin(1.7 * a)]];
+        let low = 0, high = 1.9;
+        for (let n = 0; n < 24; n++){ const a = (low + high) / 2; if (Math.hypot(...curl(a)[3]) > bent) low = a; else high = a; }
+        const C = curl(low), end = Math.hypot(...C[3]), along = mul(reach, 1 / span), stretch = clamp(span / end, 1, 1.08);
+        const bulge = bulges[f][i], side = sub(bulge, mul(along, dot(bulge, along))), out1 = mul(side, 1 / (long(side) || 1));
+        for (let m = 1; m < 4; m++){ // turned so that the tip lies on the line
+          const x = (C[m][0] * C[3][0] + C[m][1] * C[3][1]) / end, y = (C[m][0] * C[3][1] - C[m][1] * C[3][0]) / end;
+          out[f + m] = add(knuckle, add(mul(along, x * stretch), mul(out1, y * stretch)));
+        }
+      }
+      return out.flat().map(x => x * 1e4);
+    };
+    const steady = (v, how) => {
+      const poses = v.map(points), bulges = {};
+      for (const f of FINGERS){ // which way each finger's middle joints stand out, over time; fingers curl away from the back of the hand
+        const raw = poses.map(P => {
+          const line = unit(sub(P[f + 3], P[f])), mid = sub(mul(add(P[f + 1], P[f + 2]), .5), P[f]), back = mul(backOf(P), BACK[1] * (f > 1 ? .012 : 0));
+          return [add(sub(mid, mul(line, dot(mid, line))), back)];
+        });
+        bulges[f] = raw.map((_, i) => blur(raw, i, 0, .05, how.dt));
+      }
+      return poses.map((_, i) => settle(poses, i, how, bulges));
+    };
+    // Each stroke was recorded by itself, with high slow lifts and the palm set
+    // down afresh. In a run of strokes the fingers stay lower, and the heel of
+    // the hand stays where it is (only Ki moves it).
+    const LIFT = .5, HOME = .25, flat = P => P.flat().map(x => x * 1e4), landed = name => points(DATA.clips[name][1][DATA.pre]);
+    const home = [landed("Dha"), landed("Dhin"), landed("Ghe")].reduce((s, P) => s.map((p, j) => add(p, mul(P[j], 1 / 3))), Array(21).fill([0, 0, 0]));
+    const settled = P => P.map((p, j) => PALM.includes(j) ? mix([home[j]], [p], HOME)[0] : p);
+    for (const name in DATA.clips) if (DATA.clips[name][1]){
+      const v = DATA.clips[name][1], land = points(v[DATA.pre]);
+      v.forEach((f, i) => {
+        const P = i < DATA.pre ? mix(land, points(f), LIFT) : points(f);
+        v[i] = flat(name === "Ki" ? P : settled(P));
+      });
+    }
+    DATA.rest[1] = flat(settled(points(DATA.rest[1])));
+    for (const name in FLOW) for (const { v } of FLOW[name][1] || []){
+      const poses = v.map(points), last = v.length - 1, [a, b] = name.split(">").map(landed);
+      poses.forEach((P, i) => {
+        const along = ease(i / last), line = mix(poses[0], poses[last], along), ends = mix(a, b, along);
+        v[i] = flat(P.map((p, j) => add(ends[j], mul(sub(p, line[j]), LIFT))));
+      });
+    }
+    for (const t of takes){ const v = steady(t.v, t); v.forEach((f, i) => { t.v[i] = f; }); }
+    DATA.rest[1] = steady([DATA.rest[1]], { calm: 1, dt: 1, hits: [0] })[0];
+  }
 
   // Points on a smooth curve through L (arrays of numbers).
   function smooth(L, steps){
@@ -558,6 +635,7 @@ void main(){
   vec3 r1 = cross(py, n), r2 = cross(n, px); float det = dot(px, r1);
   vec3 slope = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2) * .0035;
   n = normalize(abs(det) * n - slope);
+  n = normalize(n - min(dot(n, v), 0.) * 1.3 * v); // in a fold of skin the model can turn inside out
   float ao = 1., sh = 1., gloss = 0., glow = 0.;
   for (int f = 0; f < 5; f++){
     vec3 a, b, c, d, up;
@@ -739,8 +817,10 @@ void main(){
       const along = forearmOf(P, k), root = add(P[0], mul(along, .03 * ARM));
       const palm = mul(backOf(P), BACK[k]), now = bonesOf(P, root, along, palm, f => nailSide(P, f, k)), size = span(P) / rest.size, rows = [];
       now.forEach((n, i) => {
-        const r = rest.bones[i], long = i === 0 ? size * ARM : Math.hypot(...sub(n.b, n.a)) / Math.hypot(...sub(r.b, r.a)), thick = size * 1.04, flip = k === 0 ? -1 : 1;
-        const M = [0, 1, 2].map(y => [0, 1, 2].map(x => n.d[y] * r.d[x] * long + n.t[y] * r.t[x] * thick + n.s[y] * r.s[x] * thick * flip));
+        const r = rest.bones[i], long = i === 0 ? size * ARM : Math.hypot(...sub(n.b, n.a)) / Math.hypot(...sub(r.b, r.a)), flip = k === 0 ? -1 : 1;
+        // As broad as the recorded hands: the model's are slimmer, most of all across the palm.
+        const thick = size * (i < 6 ? 1.1 : 1.14), wide = size * (i === 0 ? 1.16 : i < 6 ? 1.34 : 1.2) * flip;
+        const M = [0, 1, 2].map(y => [0, 1, 2].map(x => n.d[y] * r.d[x] * long + n.t[y] * r.t[x] * thick + n.s[y] * r.s[x] * wide));
         M.forEach((row, y) => rows.push(...row, n.a[y] - dot(row, r.a)));
       });
       return new Float32Array(rows);
