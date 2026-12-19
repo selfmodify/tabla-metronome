@@ -24,7 +24,7 @@ A web-based metronome for practicing Indian classical percussion (tabla) taals. 
 
 [Open the metronome](https://selfmodify.github.io/tabla-metronome/)
 
-Or run it locally with `npm run dev` and open http://localhost:3000. Reading kayda PDFs uses a bundled copy of [pdf.js](https://github.com/mozilla/pdf.js) (`vendor/pdfjs/`), which browsers only load from a web server, not from a file opened directly.
+Or run it locally with `npm run dev` and open http://localhost:3000. Reading kayda PDFs uses a bundled copy of [pdf.js](https://github.com/mozilla/pdf.js) (`vendor/pdfjs/`), which browsers only load from a web server, not from a file opened directly. The hands in the "Show hand positions" view (`hand-model.js`) are made from the [MakeHuman](http://www.makehumancommunity.org/) base mesh and skins, which are CC0.
 
 ## Notes
 

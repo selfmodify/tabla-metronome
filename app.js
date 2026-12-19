@@ -764,13 +764,14 @@
   }
 
   // ---------- Hand positions ----------
-  // 3D hands playing the theka, or the kayda while its bols are heard. hand-view.js (code and movements, 100 KB) is
+  // 3D hands playing the theka, or the kayda while its bols are heard. hand-view.js (code and movements, 100 KB; it loads the 120 KB hand-model.js itself) is
   // fetched only when this is first switched on.
   const handsToggle = document.getElementById("handsToggle");
   const handsViewBtn = document.getElementById("handsView");
+  const handsCloseBtn = document.getElementById("handsClose");
   const handsBox = document.getElementById("handsBox");
   const handsNote = document.getElementById("handsNote");
-  let hands = null, handsOn = false, handsBeat = null, handsLoading = null, handsPlayer = false;
+  let hands = null, handsOn = false, handsBeat = null, handsLoading = null, handsPlayer = false, handsClose = localStorage.getItem("tablaHandsClose") !== "false";
 
   // Strokes of each hand (0 on the dayan, 1 on the bayan), in time order:
   // { time, bol }. The theka gives both hands a move on every beat, so a hand
@@ -837,7 +838,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.16.0";
+        s.src = "hand-view.js?v=1.20.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
@@ -849,11 +850,14 @@
   async function showHands(on){
     handsOn = on;
     handsToggle.checked = on;
-    handsBox.hidden = handsViewBtn.hidden = !on;
+    handsBox.hidden = handsViewBtn.hidden = handsCloseBtn.hidden = !on;
     if (!on) return;
     try {
       await loadHands();
-      if (!hands) hands = window.HandView.create(document.getElementById("handsCanvas"));
+      if (!hands){
+        hands = window.HandView.create(document.getElementById("handsCanvas"));
+        hands.close(handsClose);
+      }
       if (!isPlaying) restHands();
     } catch (e){
       console.error(e);
@@ -870,6 +874,16 @@
     if (hands) hands.view(handsPlayer ? "player" : "front");
     handsViewBtn.textContent = handsPlayer ? "Front view" : "Player's view";
     handsViewBtn.blur();
+  });
+  // Close up on the hands, or the whole drums.
+  const labelHandsClose = () => { handsCloseBtn.textContent = handsClose ? "Full drums" : "Closer view"; };
+  labelHandsClose();
+  handsCloseBtn.addEventListener("click", ()=>{
+    handsClose = !handsClose;
+    localStorage.setItem("tablaHandsClose", handsClose);
+    if (hands) hands.close(handsClose);
+    labelHandsClose();
+    handsCloseBtn.blur();
   });
   if (localStorage.getItem("tablaShowHands") === "true") showHands(true);
 
