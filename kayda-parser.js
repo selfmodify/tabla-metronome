@@ -138,6 +138,8 @@
     if (text === "ta") return /^(ti|te|ki|k)$/.test(prev || "") ? ["Ti"] : ["Ta"];
     if (text === "ti" && /^n/.test(next || "")) return ["Tin"]; // "TinaKena"
     if (text === "di" && /^r/.test(next || "")) return ["Ti"];
+    // "TitKit" is another way to write TiReKiTe: its first small t is the Re.
+    if (text === "t" && /^(ti|te)$/.test(prev || "") && /^k/.test(next || "")) return ["Ra"];
     if (/^(ti|te|t)$/.test(text)) return ["Ti"];
     return ["Tin"]; // tin, tun, tha, din...
   }
@@ -156,7 +158,8 @@
       else if (n % 3 === 0 && fitShares(parts[0], false) === parts[0]) threes++;
     }
     const inThrees = threes > twos;
-    return words.map(parts => parts && parts.flatMap((part, p) => {
+    return words.map((parts, w) => parts && parts.flatMap((part, p) => {
+      const after = parts[p + 1] || (words[w + 1] || [])[0]; // what follows, perhaps on the next beat
       const shares = fitShares(part, inThrees);
       const unit = 1 / parts.length / total(shares);
       let at = p / parts.length;
@@ -167,7 +170,7 @@
         if (flam) return flam.map((text, f) => ({ text: f ? "" : s.text, at: start + f * s.len * unit / 2,
           sounds: soundsOf(text) }));
         return [{ text: s.text, at: start,
-          sounds: soundsOf(s.text, i ? shares[i - 1].text : undefined, i + 1 < shares.length ? shares[i + 1].text : undefined) }];
+          sounds: soundsOf(s.text, i ? shares[i - 1].text : undefined, i + 1 < shares.length ? shares[i + 1].text : s.text === "t" && after ? after[0].text : undefined) }];
       });
     }));
   }

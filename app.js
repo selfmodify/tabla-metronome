@@ -338,15 +338,16 @@
   // synthesized ones for the bols below. A bol made of strokes on both drums
   // can be played as two recordings at once.
   const RECORDED = {
-    Dha: ["Dha"], Tin: ["Tin"], Na: ["Na"], Ta: ["Na"], Ge: ["Ge"], Dhin: ["Tin", "Ge"]
+    Dha: ["Dha"], Tin: ["Tin"], Na: ["Na"], Ta: ["Na"], Ge: ["Ge"], Dhin: ["Tin", "Ge"],
+    Ti: ["Ti"], Ra: ["Re"], Ki: ["Ki"], Ka: ["Ki"]
   };
-  const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"] };
+  const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"], Ti: ["dayan"], Re: ["dayan"], Ki: ["bayan"] };
   const strokeBuffers = {};
   let ringing = []; // strokes still sounding: { gain, level, drums, end }
 
   function loadStrokes(){
     const s = document.createElement("script");
-    s.src = "tabla-sounds.js?v=1.0.0";
+    s.src = "tabla-sounds.js?v=1.1.0";
     s.onload = () => {
       const decoder = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
       Object.entries(window.TABLA_SOUNDS).forEach(([stroke, base64]) => {
@@ -793,7 +794,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.4.0";
+        s.src = "hand-view.js?v=1.5.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
