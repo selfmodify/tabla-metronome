@@ -499,6 +499,7 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 .kayda-sub{ font-size:.85rem; color:var(--text-dim); }
 .kayda-actions{ display:flex; gap:6px; }
 .kayda-option{ display:inline-flex; align-items:center; gap:8px; font-size:.85rem; cursor:pointer; }
+.kayda-options{ display:flex; flex-wrap:wrap; gap:8px 16px; }
 .kayda-option[hidden]{ display:none; }
 /* "No kayda" chosen: only the dropdown and the add buttons remain. */
 .kayda-none-hint{ display:none; margin:12px 0 0; }

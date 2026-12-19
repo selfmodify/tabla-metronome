@@ -342,7 +342,7 @@
   };
   const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"] };
   const strokeBuffers = {};
-  let ringing = []; // strokes still sounding: { gain, drums, end }
+  let ringing = []; // strokes still sounding: { gain, level, drums, end }
 
   function loadStrokes(){
     const s = document.createElement("script");
@@ -380,13 +380,31 @@
       gain.gain.value = level;
       source.connect(gain).connect(masterGain);
       source.start(time);
-      ringing.push({ gain, drums: STROKE_DRUMS[s], end: time + source.buffer.duration });
+      ringing.push({ gain, level, drums: STROKE_DRUMS[s], end: time + source.buffer.duration });
     });
     return true;
   }
 
+  // For fast phrases: strikes on `drums` at `time` also cut strokes that have
+  // no recording of their own, and quieten a recording of both drums when only
+  // one of them is struck again (the other drum is still ringing in it).
+  function dampDrums(drums, time){
+    ringing = ringing.filter(r => {
+      const left = r.drums.filter(d => !drums.includes(d));
+      if (left.length === r.drums.length) return true;
+      r.gain.gain.setTargetAtTime(left.length ? r.level * 0.45 : 0, time, 0.012);
+      r.drums = left;
+      r.level *= 0.45;
+      return left.length > 0;
+    });
+  }
+
   function silenceStrokes(){
-    ringing.forEach(r => r.gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.03));
+    kaydaStrokes = [];
+    ringing.forEach(r => {
+      r.gain.gain.cancelScheduledValues(audioCtx.currentTime);
+      r.gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.03);
+    });
     ringing = [];
   }
 
@@ -515,17 +533,53 @@
   // ---------- Scheduler ----------
   function secondsPerBeat(){ return 60.0 / bpm; }
 
+  // "Play kayda bols": the strokes of each beat wait here until they are due,
+  // so that Stop also stops the rest of the beat.
+  let playKaydaBols = localStorage.getItem("tablaKaydaPlayBols") === "true";
+  let kaydaStrokes = []; // { time, accent, sounds }
+  const sectionStrokes = new WeakMap(); // section -> strokes of each beat
+
+  function strokesFor(section){
+    if (!sectionStrokes.has(section)) sectionStrokes.set(section, KP.strokesOf(section.beats));
+    return sectionStrokes.get(section);
+  }
+
+  const DRUM_OF = { Dha: ["dayan", "bayan"], Dhin: ["dayan", "bayan"], Ge: ["bayan"], Ki: ["bayan"], Ka: ["bayan"] };
+  function playKaydaStrokes(until){
+    while (kaydaStrokes.length && kaydaStrokes[0].time < until){
+      const { time, accent, sounds } = kaydaStrokes.shift();
+      dampDrums(sounds.flatMap(s => DRUM_OF[s] || ["dayan"]), time);
+      sounds.forEach(s => playBol(s, accent, time));
+    }
+  }
+
+  // The kayda's strokes on this beat: [{ time, at, text, sounds }]. Null if the
+  // theka is heard instead (or the word can't be read as bols).
+  function kaydaBeatStrokes(k, time){
+    if (!playKaydaBols || !k || k.rest) return null;
+    const strokes = strokesFor(kayda.sections[k.sec])[k.beat];
+    return strokes && strokes.map(s => ({ ...s, time: time + s.at * secondsPerBeat() }));
+  }
+
   function scheduleNote(beatNumber, time){
-    beatQueue.push({ beatNumber, time, k: nextKaydaBeat(beatNumber, time) });
+    playKaydaStrokes(time); // what is left of the beat before
+    const k = nextKaydaBeat(beatNumber, time);
+    // The kayda replaces the theka; a click or manjira keeps time alongside it.
+    const kaydaPlays = kaydaBeatStrokes(k, time);
+    beatQueue.push({ beatNumber, time, k, strokes: kaydaPlays });
+    addHandMoves(handMoves, beatNumber, time, kaydaPlays);
     const accent = beatTable[beatNumber].accent;
     const bol = TAALS[currentTaalKey].bols[beatNumber];
+    if (kaydaPlays) kaydaPlays.forEach(({ time, at, sounds }) => {
+      if (sounds.length) kaydaStrokes.push({ time, accent: at === 0 ? accent : "", sounds });
+    });
     if (USE_AUDIO_SAMPLES){
-      playSample(bol, time, accent);
+      if (!kaydaPlays) playSample(bol, time, accent);
     } else if (soundStyle === "click"){
       playClick(accent, time);
     } else if (soundStyle === "manjira"){
       playManjira(accent, time);
-    } else {
+    } else if (!kaydaPlays){
       playBol(bol, accent, time);
     }
     if (beatNumber === beatTable.length - 1) cycleEndCue(time);
@@ -542,6 +596,7 @@
       scheduleNote(currentBeatNumber, nextNoteTime);
       advanceBeat();
     }
+    playKaydaStrokes(audioCtx.currentTime + SCHEDULE_AHEAD);
     timerID = setTimeout(scheduler, LOOKAHEAD_MS);
   }
 
@@ -665,7 +720,7 @@
   }
 
   // ---------- Hand positions ----------
-  // 3D hands playing the theka. hand-view.js (code and movements, 100 KB) is
+  // 3D hands playing the theka, or the kayda while its bols are heard. hand-view.js (code and movements, 100 KB) is
   // fetched only when this is first switched on.
   const handsToggle = document.getElementById("handsToggle");
   const handsViewBtn = document.getElementById("handsView");
@@ -673,23 +728,63 @@
   const handsNote = document.getElementById("handsNote");
   let hands = null, handsOn = false, handsBeat = null, handsLoading = null, handsPlayer = false;
 
+  // Strokes of each hand (0 on the dayan, 1 on the bayan), in time order:
+  // { time, bol }. The theka gives both hands a move on every beat, so a hand
+  // it doesn't use goes back to rest; a kayda's strokes move only the hand
+  // that plays them.
+  let handMoves = [[], []];
+  function addHandMoves(moves, beatNumber, time, strokes){
+    if (!strokes){
+      const bol = TAALS[currentTaalKey].bols[beatNumber];
+      moves.forEach(m => m.push({ time, bol }));
+    } else {
+      strokes.forEach(s => s.sounds.forEach(bol => {
+        for (const drum of DRUM_OF[bol] || ["dayan"]) moves[drum === "dayan" ? 0 : 1].push({ time: s.time, bol });
+      }));
+    }
+    moves.forEach(m => { while (m.length > 1 && m[1].time <= audioCtx.currentTime) m.shift(); });
+  }
+
+  const HANDS_AHEAD = 0.9; // seconds: a hand lifts up to 0.7 s before its stroke
   function drawHands(now){
     if (!hands || !handsOn) return;
-    const bols = TAALS[currentTaalKey].bols;
-    // The hand lifts before the beat, so it needs the next bol as well.
-    const next = beatQueue.length ? beatQueue[0]
-      : (kEndTime === null ? { beatNumber: currentBeatNumber, time: nextNoteTime } : null);
-    const prev = handsBeat;
-    const from = prev ? prev.time : (next ? next.time - secondsPerBeat() : now);
-    const beat = next ? Math.max(.05, next.time - from) : secondsPerBeat();
-    hands.draw(prev && bols[prev.beatNumber], next && bols[next.beatNumber], Math.max(0, now - from), next ? next.time - now : 1, beat);
-    const bol = prev ? bols[prev.beatNumber] : "";
-    const note = !bol ? "" : `<b>${bol}</b>${hands.knows(bol) ? "" : " · not recorded yet, so the hands rest"}`;
+    const moves = handMoves.map(m => [...m]);
+    peekKaydaBeats(Math.ceil(HANDS_AHEAD / secondsPerBeat()) + 1)
+      .forEach(b => addHandMoves(moves, b.beatNumber, b.time, kaydaBeatStrokes(b.k, b.time)));
+    hands.draw(moves.map(m => {
+      const i = m.findIndex(s => s.time > now);
+      const next = i < 0 ? null : m[i], prev = i < 0 ? m[m.length - 1] : m[i - 1];
+      const from = prev ? prev.time : (next ? next.time - secondsPerBeat() : now);
+      return { prev: prev && prev.bol, next: next && next.bol, since: Math.max(0, now - from),
+        until: next ? next.time - now : 1, beat: next ? Math.max(.05, next.time - from) : secondsPerBeat() };
+    }));
+    const note = handsCaption(now);
     if (handsNote.innerHTML !== note) handsNote.innerHTML = note;
+  }
+
+  // The bol being played; for a kayda, the beat's bols with that one marked.
+  function handsCaption(now){
+    if (!handsBeat) return "";
+    const unknown = bols => {
+      const missing = bols.filter(b => !hands.knows(b));
+      return missing.length ? ` · ${missing.join(", ")} not recorded yet, so the hand rests` : "";
+    };
+    const strokes = handsBeat.strokes;
+    if (!strokes){
+      const bol = TAALS[currentTaalKey].bols[handsBeat.beatNumber];
+      return `<b>${bol}</b>${unknown([bol])}`;
+    }
+    const named = strokes.filter(s => s.text);
+    const at = named.filter(s => s.time <= now).length - 1;
+    return named.map((s, i) => {
+      const text = s.text[0].toUpperCase() + s.text.slice(1);
+      return i === at ? `<b>${text}</b>` : text;
+    }).join(" ") + unknown([...new Set(strokes.flatMap(s => s.sounds))]);
   }
 
   function restHands(){
     handsBeat = null;
+    handMoves = [[], []];
     handsNote.textContent = "";
     if (hands && handsOn) hands.rest();
   }
@@ -698,7 +793,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.1.0";
+        s.src = "hand-view.js?v=1.4.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
@@ -850,6 +945,12 @@
   const themeBetweenCb = document.getElementById("kaydaThemeBetween");
   themeBetweenCb.checked = themeBetween;
   themeBetweenCb.addEventListener("change", ()=> setThemeBetween(themeBetweenCb.checked));
+  const playBolsCb = document.getElementById("kaydaPlayBols");
+  playBolsCb.checked = playKaydaBols;
+  playBolsCb.addEventListener("change", ()=>{ // from the next beat
+    playKaydaBols = playBolsCb.checked;
+    localStorage.setItem("tablaKaydaPlayBols", playKaydaBols);
+  });
   let repeatOn = localStorage.getItem("tablaKaydaRepeat") === "true"; // loop the chosen section
 
   function cycleLen(){ return beatTable.length; }
@@ -1096,6 +1197,20 @@
     return k;
   }
 
+  // What nextKaydaBeat() will return, without moving on.
+  function peekKaydaBeats(count){
+    const saved = [kWait, kPlan, { ...kPos }, kPending, kStarted, kEndTime];
+    const out = [];
+    let beatNumber = currentBeatNumber, time = nextNoteTime;
+    while (out.length < count && kEndTime === null){
+      out.push({ beatNumber, time, k: nextKaydaBeat(beatNumber, time) });
+      beatNumber = (beatNumber + 1) % beatTable.length;
+      time += secondsPerBeat();
+    }
+    [kWait, kPlan, kPos, kPending, kStarted, kEndTime] = saved;
+    return out;
+  }
+
   function resetKaydaRun(){
     kStarted = false;
     kWait = null;
@@ -1161,6 +1276,7 @@
     if (key === kGridKey) return;
     kGridKey = key;
     const beats = kayda.sections[sec].beats;
+    const strokes = strokesFor(kayda.sections[sec]);
     const n = cycleLen();
     // Vibhags within a row are separated by a narrow empty column, so the
     // row reads as its sections (4 + 4 in Teentaal). Spacer elements fill
@@ -1196,6 +1312,8 @@
       if (info.isVibhagStart){
         mark = info.accent === "sam" ? "X" : (info.accent === "khali" ? "O" : String(info.vibhagIndex + 1));
       }
+      // How "Play kayda bols" reads this beat.
+      cell.title = strokes[i] ? strokes[i].map(s => s.text).filter(Boolean).join(" · ") : "Not read as bols";
       cell.innerHTML = (mark ? `<span class="mark">${mark}</span>` : "") + bolHtml(group);
       kEls.grid.appendChild(cell);
       return cell;

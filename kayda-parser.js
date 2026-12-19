@@ -46,6 +46,132 @@
     return ok[w.length];
   }
 
+  // ---------- Strokes within a beat ----------
+  // strokesOf(["DhaSGheGhe", ...]) gives, for each beat of a section,
+  //   [{ text, at, sounds }]
+  // `at` is the place within the beat (0 to 1) and `sounds` the basic bols to
+  // play there (none for a rest), or null if the word can't be read as bols.
+  //
+  // Each syllable takes an equal share of the beat. If that doesn't fit the
+  // section's count (4, 8... or 3, 6...), a syllable like "Dhin" may take two
+  // shares ("NageDhin"), or a run like "Titkit" goes at double speed
+  // ("DhageTitkit"). Dots settle it by hand: the parts between them get equal
+  // time ("Dha.Ti.Te"). S and "-" are rests.
+
+  // Syllables that are two strokes (or a stroke and its closing consonant).
+  const TWO_STROKES = {
+    tit: ["ti", "t"], tet: ["te", "t"], kit: ["ki", "t"], tir: ["ti", "r"], dir: ["di", "r"],
+    dhir: ["dhi", "r"], dhit: ["dhi", "t"], dhet: ["dhe", "t"], tak: ["ta", "k"], trak: ["tra", "k"]
+  };
+  // Two strokes squeezed into one share.
+  const FLAMS = { tra: ["ti", "ra"], tre: ["ti", "ra"], tri: ["ti", "ra"], kra: ["ka", "ra"],
+    kre: ["ka", "ra"], kri: ["ka", "ra"], kran: ["ka", "na"] };
+  const MAY_STRETCH = /^([a-z]+[aeiu][nm]|kat|gat|gad)$/;
+  const QUICK = /^(ti|te|t|ta|r|ra|re|ri|ki|ka|k|tra|tre|tri)$/;
+
+  // Split one word into syllables: as few lone consonants, then as few
+  // pieces, as possible. A capital letter starts a syllable.
+  function syllablesOf(word, useCapitals) {
+    const w = word.toLowerCase().replace(/-/g, "s");
+    const best = [{ cost: 0, list: [] }];
+    for (let i = 1; i <= w.length; i++) {
+      for (let k = 1; k <= Math.min(MAX_SYL, i); k++) {
+        const syl = w.slice(i - k, i), from = best[i - k];
+        if (!from || !SYLLABLE_SET.has(syl)) continue;
+        if (useCapitals && /[A-Z]/.test(word.slice(i - k + 1, i))) continue;
+        const cost = from.cost + (syl === "t" || syl === "n" ? 10 : 1);
+        if (!best[i] || cost < best[i].cost) best[i] = { cost, list: from.list.concat(syl) };
+      }
+    }
+    return best[w.length] ? best[w.length].list : null;
+  }
+
+  // One share of the beat per entry: { text, len, stretch, quick }.
+  function sharesOf(word) {
+    const clean = word.replace(/['’]/g, "").replace(/–/g, "-");
+    const mixed = /[a-z]/.test(clean);
+    const syls = (mixed && syllablesOf(clean, true)) || syllablesOf(clean, false);
+    if (!syls || !syls.length) return null;
+    const shares = syls.flatMap(s => TWO_STROKES[s] || [s])
+      .map(text => ({ text, len: 1, stretch: MAY_STRETCH.test(text), quick: false }));
+    // Quick strokes come in runs: "Titkit", "Tirakita", "Tite".
+    for (let i = 0; i < shares.length;) {
+      let j = i;
+      while (j < shares.length && QUICK.test(shares[j].text)) j++;
+      if (j - i >= 2) for (let k = i; k < j; k++) shares[k].quick = true;
+      i = Math.max(j, i + 1);
+    }
+    return shares;
+  }
+
+  const total = shares => shares.reduce((sum, s) => sum + s.len, 0);
+  const isPowerOf2 = n => n >= 1 && Number.isInteger(Math.log2(n));
+
+  function fitShares(shares, inThrees) {
+    const fits = list => isPowerOf2(total(list)) || (inThrees && total(list) % 3 === 0);
+    if (fits(shares)) return shares;
+    const stretched = shares.map(s => ({ ...s }));
+    for (let i = stretched.length - 1; i >= 0; i--) {
+      if (!stretched[i].stretch) continue;
+      stretched[i].len = 2;
+      if (fits(stretched)) return stretched;
+    }
+    for (const len of [0.5, 0.25]) {
+      const sped = shares.map(s => s.quick ? { ...s, len } : s);
+      if (fits(sped)) return sped;
+    }
+    return shares;
+  }
+
+  // The basic bols that make up a stroke, given its neighbours.
+  function soundsOf(text, prev, next) {
+    if (text === "s") return [];
+    if (text === "dha") return ["Dha"];
+    // A closed dayan stroke with the open bayan: "dhiTe", "dhiRa".
+    if (text === "dhe" || (text === "dhi" && /^(t|te|ti|ta|r|ra)$/.test(next || ""))) return ["Ge", "Ti"];
+    if (/^dh/.test(text)) return ["Dhin"];
+    if (/^g/.test(text)) return ["Ge"];
+    if (/^k[ei]/.test(text) || text === "k") return ["Ki"];
+    if (/^k/.test(text)) return ["Ka"];
+    if (/^n/.test(text) || text === "da" || text === "ran") return ["Na"];
+    if (/^r/.test(text)) return ["Ra"];
+    if (text === "ta") return /^(ti|te|ki|k)$/.test(prev || "") ? ["Ti"] : ["Ta"];
+    if (text === "ti" && /^n/.test(next || "")) return ["Tin"]; // "TinaKena"
+    if (text === "di" && /^r/.test(next || "")) return ["Ti"];
+    if (/^(ti|te|t)$/.test(text)) return ["Ti"];
+    return ["Tin"]; // tin, tun, tha, din...
+  }
+
+  function strokesOf(beats) {
+    const words = beats.map(group => {
+      const parts = plainText(group).split(".").filter(Boolean).map(sharesOf);
+      return parts.length && parts.every(Boolean) ? parts : null;
+    });
+    // Does the section count in threes? Only beats that read one way vote.
+    let threes = 0, twos = 0;
+    for (const parts of words) {
+      if (!parts || parts.length > 1) continue;
+      const n = total(parts[0]);
+      if (n > 1 && isPowerOf2(n)) twos++;
+      else if (n % 3 === 0 && fitShares(parts[0], false) === parts[0]) threes++;
+    }
+    const inThrees = threes > twos;
+    return words.map(parts => parts && parts.flatMap((part, p) => {
+      const shares = fitShares(part, inThrees);
+      const unit = 1 / parts.length / total(shares);
+      let at = p / parts.length;
+      return shares.flatMap((s, i) => {
+        const start = at;
+        at += s.len * unit;
+        const flam = FLAMS[s.text];
+        if (flam) return flam.map((text, f) => ({ text: f ? "" : s.text, at: start + f * s.len * unit / 2,
+          sounds: soundsOf(text) }));
+        return [{ text: s.text, at: start,
+          sounds: soundsOf(s.text, i ? shares[i - 1].text : undefined, i + 1 < shares.length ? shares[i + 1].text : undefined) }];
+      });
+    }));
+  }
+
   // ---------- Headings, taal and tempo ----------
   const SECTION_PATTERNS = [
     { type: "tihai", re: /\bchak+a?r+a?dar\b|\bchakradar\b/i, name: () => "Chakardar Tihai" },
@@ -338,6 +464,6 @@
     return kept;
   }
 
-  root.KaydaParser = { isBolWord, matchHeading, detectTaal, detectTempo, extractItems, toLines,
+  root.KaydaParser = { isBolWord, strokesOf, matchHeading, detectTaal, detectTempo, extractItems, toLines,
     parseItems, parsePdf, validate, toText, fromText, sectionType };
 })(typeof window !== "undefined" ? window : globalThis);

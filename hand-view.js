@@ -36,7 +36,7 @@
   }
 
   // Turn, tilt, distance, and how far down the picture the middle sits.
-  const VIEWS = { front: [...DATA.view, .54], player: [Math.PI, .85, .62, .4] };
+  const VIEWS = { front: [DATA.view[0], .68, .62, .4], player: [Math.PI, .85, .74, .37] };
 
   function joints(clip, hand, frame){
     const fr = DATA.clips[clip][hand];
@@ -46,26 +46,359 @@
   const points = v => Array.from({ length: 21 }, (_, j) => [v[j * 3] / 1e4, v[j * 3 + 1] / 1e4, v[j * 3 + 2] / 1e4]);
   const mix = (A, B, t) => A.map((p, j) => add(mul(p, 1 - t), mul(B[j], t)));
 
-  // Hand pose `since` seconds after the last beat (bol `prev`) and `until`
-  // seconds before the next one (bol `next`); `beat` is the beat's length.
-  function pose(hand, prev, next, since, until, beat){
+  // Hand pose `since` seconds after its last stroke (bol `prev`) and `until`
+  // seconds before its next one (bol `next`); `beat` is the time between them.
+  function pose(hand, { prev, next, since, until, beat }){
     const rest = points(DATA.rest[hand]);
     const a = prev && BOLS[prev] && BOLS[prev][hand], b = next && BOLS[next] && BOLS[next][hand];
     const from = a ? joints(a, hand, DATA.pre + since * DATA.fps) : rest;
     if (!next) return from;
     // The lift takes its recorded time, or most of the beat when that is shorter.
     const lift = Math.min(DATA.pre / DATA.fps, .6 * beat);
-    const to = b ? joints(b, hand, DATA.pre * (1 - until / lift)) : rest;
+    // In fast phrases the hand lifts less high, rather than ever faster.
+    const speed = Math.min(2, DATA.pre / DATA.fps / lift);
+    const to = b ? joints(b, hand, DATA.pre - until * DATA.fps * speed) : rest;
     const start = Math.max(.12 * beat, beat - lift - .2), end = beat - .55 * lift;
     return mix(from, to, ease((beat - until - start) / (end - start)));
   }
 
+  // ---------- The drums ----------
+  // Outline from the rim down: depth in metres, radius as a share of the head's.
+  const SHAPES = [
+    [[0, 1.02], [.03, 1.07], [.07, 1.13], [.11, 1.18], [.15, 1.2], [.18, 1.19], [.2, 1.14]],
+    [[0, 1.02], [.03, 1.06], [.06, 1.06], [.1, 1.01], [.14, .9], [.17, .76], [.19, .62], [.2, .5]]
+  ];
+  const unit = a => mul(a, 1 / Math.hypot(...a));
+  const rgb = (c, f = 1, add = 0) => `rgb(${c.map(x => Math.round(clamp(x * f + add, 0, 255))).join()})`;
+  const blend = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+
+  function paintDrum(g, k, pr, [yaw, pitch, dist], coarse){
+    const d = DATA.drums[k], dayan = k === 0, shape = SHAPES[k], TAU = 2 * Math.PI;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const eye = mul([sy * cp, sp, cy * cp], dist);
+    // Lit from the upper left, whichever way the view is turned.
+    const light = unit([-.5 * cy + .55 * sy, .75, .5 * sy + .55 * cy]);
+    const out = t => add(mul(d.u, Math.cos(t)), mul(d.w, Math.sin(t)));
+    const radius = l => { // a smooth curve through the outline's points
+      let i = 1;
+      while (i < shape.length - 1 && shape[i][0] < l) i++;
+      const slope = n => {
+        const a = shape[Math.max(0, n - 1)], b = shape[Math.min(shape.length - 1, n + 1)];
+        return (b[1] - a[1]) / (b[0] - a[0]);
+      };
+      const [x0, y0] = shape[i - 1], [x1, y1] = shape[i], span = x1 - x0, s = clamp((l - x0) / span, 0, 1);
+      const s2 = s * s, s3 = s2 * s;
+      return d.r * ((2 * s3 - 3 * s2 + 1) * y0 + (s3 - 2 * s2 + s) * span * slope(i - 1)
+        + (3 * s2 - 2 * s3) * y1 + (s3 - s2) * span * slope(i));
+    };
+    const at = (l, t, lift = 0) => add(add(d.c, mul(d.n, -l)), mul(out(t), radius(l) + lift));
+    const normal = (l, t) => unit(add(out(t), mul(d.n, (radius(l + .012) - radius(Math.max(0, l - .012))) / .024)));
+    const faces = (l, t) => dot(normal(l, t), sub(eye, at(l, t))) > 0;
+    const px = m => m * pr(d.c)[3];
+    const shape2d = P => { g.beginPath(); P.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); };
+    const fill = (P, color) => { shape2d(P); g.closePath(); g.fillStyle = color; g.fill(); };
+    const line = (P, color, width) => { shape2d(P); g.strokeStyle = color; g.lineWidth = width; g.stroke(); };
+    const disc = (c, r, n = 72) => Array.from({ length: n }, (_, i) => pr(add(c, mul(out(i / n * TAU), r))));
+    const diffuse = n => Math.max(0, dot(n, light));
+    const shine = (n, p, power) => Math.pow(Math.max(0, dot(n, unit(add(light, unit(sub(eye, p)))))), power);
+    g.lineCap = g.lineJoin = "round";
+
+    // Cushion the drum stands on: a ring of cloth bound with gold.
+    const foot = shape[shape.length - 1], base = add(d.c, mul(d.n, -foot[0] - .004)), footR = d.r * (dayan ? 1.16 : .64);
+    const tube = .021 * pr(base)[3];
+    const loop = Array.from({ length: 73 }, (_, i) => pr(add(base, mul(out(i / 72 * TAU), footR))));
+    const tubeLine = (up, width, color) => line(loop.map(q => [q[0] - tube * up * .35, q[1] - tube * up]), color, tube * 2 * width);
+    tubeLine(0, 1, "rgb(64,12,22)");
+    for (let s = 0; s < 8; s++) tubeLine(.06 + s * .05, .9 - s * .105, rgb(blend([88, 18, 32], [186, 52, 64], s / 7)));
+    for (let i = 2; i < 72; i += 4){ // gold binding, across the tube
+      const q = loop[i], x = loop[i + 1][0] - loop[i - 1][0], y = loop[i + 1][1] - loop[i - 1][1], m = tube * .93 / (Math.hypot(x, y) || 1);
+      const gr = g.createLinearGradient(0, q[1] - tube, 0, q[1] + tube);
+      gr.addColorStop(0, "rgb(236,196,110)"); gr.addColorStop(1, "rgb(120,80,30)");
+      line([[q[0] - y * m, q[1] + x * m], [q[0] + y * m, q[1] - x * m]], gr, tube * .16);
+    }
+    shape2d(loop); g.closePath(); g.fillStyle = "rgba(15,6,6,.75)"; g.fill();
+
+    // Body, in small patches: grained wood, or polished brass.
+    const ROWS = coarse ? 10 : 24, COLS = coarse ? 40 : 108, deep = foot[0];
+    for (let r = ROWS - 1; r >= 0; r--) for (let c = 0; c < COLS; c++){
+      const l0 = r / ROWS * deep, l1 = (r + 1) / ROWS * deep, t0 = c / COLS * TAU, t1 = (c + 1) / COLS * TAU;
+      const l = (l0 + l1) / 2, t = (t0 + t1) / 2;
+      if (![[l0, t0], [l0, t1], [l1, t0], [l1, t1]].some(q => faces(...q))) continue;
+      const n = normal(l, t), p = at(l, t);
+      let color;
+      if (dayan){
+        const wave = t * 19 + Math.sin(l * 34 + t * 3) * .9;
+        const grain = .5 + .25 * Math.sin(wave) + .15 * Math.sin(wave * 2.7 + 1) + .1 * Math.sin(t * 60);
+        color = rgb(blend([84, 38, 20], [164, 88, 46], grain), .38 + .8 * diffuse(n), 95 * shine(n, p, 26));
+      } else {
+        const v = unit(sub(eye, p)), m = sub(mul(n, 2 * dot(n, v)), v); // what the metal reflects
+        const sky = ease((m[1] + .25) / .9), floor = ease((-m[1] - .1) / .8);
+        const f = .5 + .62 * sky + .3 * floor + .16 * Math.sin(dot(m, [cy, 0, -sy]) * 7);
+        color = rgb([232, 164, 74], f, 150 * shine(n, p, 40) + 22 * sky);
+      }
+      const P = [pr(at(l0, t0)), pr(at(l0, t1)), pr(at(l1, t1)), pr(at(l1, t0))];
+      fill(P, color); g.strokeStyle = color; g.lineWidth = 1; g.stroke();
+    }
+
+    // A curve over the body, where it faces the viewer.
+    const curve = (f, n = 14) => {
+      const runs = [[]];
+      for (let i = 0; i <= n; i++){
+        const [l, t, lift] = f(i / n);
+        if (faces(l, t)) runs[runs.length - 1].push(pr(at(l, t, lift)));
+        else if (runs[runs.length - 1].length) runs.push([]);
+      }
+      return runs.filter(r => r.length > 1);
+    };
+    if (!dayan) for (const l of [.118, .124, .16]) // engraved bands
+      for (const r of curve(s => [l, s * TAU, 0], 120)){ line(r, "rgba(90,55,15,.55)", px(.0016)); }
+
+    // Leather straps laced between the rim and the foot, over tuning blocks.
+    const STRAPS = 16, low = deep - (dayan ? .014 : .03);
+    const strap = (i, side) => s => [.012 + s * (low - .012), (i + side * s * .5) / STRAPS * TAU, .002 + (dayan ? .011 * Math.exp(-(((s - .4) / .22) ** 2)) : 0)];
+    if (dayan) for (let i = 0; i < STRAPS; i += 2){
+      const t = (i + .5) / STRAPS * TAU + TAU / STRAPS / 2;
+      if (!faces(.08, t)) continue;
+      const a = pr(at(.055, t, .007)), b = pr(at(.108, t, .007)), width = .023 * a[3];
+      const nx = b[1] - a[1], ny = a[0] - b[0], len = Math.hypot(nx, ny) || 1;
+      const gr = g.createLinearGradient(a[0] + nx / len * width / 2, a[1] + ny / len * width / 2, a[0] - nx / len * width / 2, a[1] - ny / len * width / 2);
+      const f = .5 + .65 * diffuse(normal(.08, t)), c = [206, 158, 98];
+      [[0, .5], [.35, 1.05], [.5, 1.2], [1, .45]].forEach(([s, q]) => gr.addColorStop(s, rgb(c, f * q)));
+      line([[a[0] + px(.002), a[1] + px(.003)], [b[0] + px(.002), b[1] + px(.003)]], "rgba(20,8,4,.4)", width * 1.08);
+      g.strokeStyle = gr; g.lineWidth = width; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    }
+    for (let i = 0; i < STRAPS; i++) for (const side of [-1, 1]){
+      const f = .5 + .6 * diffuse(normal(.1, i / STRAPS * TAU));
+      for (const r of curve(strap(i, side))){
+        const width = px(dayan ? .0062 : .005);
+        line(r.map(p => [p[0] + width * .25, p[1] + width * .3]), "rgba(20,8,4,.45)", width * 1.1);
+        line(r, rgb([150, 112, 70], f), width);
+        line(r, rgb([232, 204, 158], f), width * .62);
+      }
+    }
+    for (const r of curve(s => [low, s * TAU, .003], 120)){ // the ring they are tied to
+      line(r, "#4a2f1a", px(.0095)); line(r, "#a37a4a", px(.006));
+    }
+
+    // Braided rim, far side first.
+    const BRAIDS = 56, braids = [];
+    for (let i = 0; i < BRAIDS; i++){
+      const t = i / BRAIDS * TAU, s = TAU / BRAIDS * .8;
+      const edge = (l, q, a) => pr(add(add(d.c, mul(d.n, -l)), mul(out(a), d.r * q)));
+      const f = .55 + .55 * diffuse(unit(add(out(t), d.n)));
+      braids.push({ f, P: [edge(-.001, .96, t - s), edge(-.001, 1.03, t), edge(.013, 1.08, t + s)] });
+    }
+    braids.sort((a, b) => b.P[1][2] - a.P[1][2]);
+    for (const { P, f } of braids){
+      const width = .0105 * P[1][3];
+      line(P, rgb([92, 62, 34], f), width * 1.15);
+      line(P, rgb([196, 154, 100], f), width * .8);
+      line(P.map(p => [p[0] - width * .12, p[1] - width * .16]), rgb([238, 212, 166], f), width * .28);
+    }
+
+    // Skin: the outer ring of hide, then the paler playing surface.
+    const tone = .84 + .2 * diffuse(d.n);
+    fill(disc(d.c, d.r * .95), rgb([150, 116, 76], tone));
+    for (let i = 0; i <= 8; i++) fill(disc(d.c, d.r * (.935 - i * .016)), rgb(blend([206, 178, 134], [232, 212, 174], i / 8), tone));
+    for (let i = 0; i < 48; i++){ // stitches
+      const t = i / 48 * TAU;
+      line([.9, .925].map(q => pr(add(d.c, mul(out(t), d.r * q)))), "rgba(110,78,44,.6)", px(.0014));
+    }
+    fill(disc(d.c, d.r * .775), rgb([158, 126, 86], tone)); // edge of the outer ring
+    for (let i = 0; i <= 12; i++) fill(disc(d.c, d.r * (.76 - i * .03)), rgb(blend([232, 216, 184], [252, 244, 224], i / 12), tone));
+
+    // The black spot: layers of paste, worn smooth, with fine rings.
+    const soft = disc(d.spot, d.spotR * 1.05);
+    fill(soft, "rgba(60,48,40,.45)");
+    for (let i = 0; i <= 14; i++) fill(disc(d.spot, d.spotR * (1 - i * .065)), rgb(blend([24, 24, 28], [66, 68, 78], (i / 14) ** 1.4)));
+    for (let i = 1; i < 9; i++) line([...disc(d.spot, d.spotR * i / 9), disc(d.spot, d.spotR * i / 9)[0]], i % 2 ? "rgba(0,0,0,.28)" : "rgba(190,196,215,.12)", Math.max(.6, px(.0007)));
+
+    // Light falling across the head.
+    g.save(); shape2d(disc(d.c, d.r * .95)); g.clip();
+    const c = pr(d.c), R = px(d.r);
+    const gr = g.createRadialGradient(c[0] - R * .45, c[1] - R * .35, 0, c[0] - R * .45, c[1] - R * .35, R * 1.5);
+    gr.addColorStop(0, "rgba(255,255,255,.26)"); gr.addColorStop(.45, "rgba(255,255,255,0)"); gr.addColorStop(1, "rgba(50,25,10,.3)");
+    g.fillStyle = gr; g.fillRect(c[0] - 2 * R, c[1] - 2 * R, 4 * R, 4 * R);
+    g.restore();
+  }
+
+  // ---------- The hands ----------
+  const SKIN = { edge: [104, 56, 38], dark: [150, 90, 64], light: [224, 164, 128] };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+  // Which way the back of the hand faces. The sign comes from the resting
+  // hand, which lies palm down.
+  const backOf = P => unit(cross(sub(P[5], P[0]), sub(P[17], P[0])));
+  const BACK = [0, 1].map(k => Math.sign(dot(backOf(points(DATA.rest[k])), DATA.drums[k].n)) || 1);
+
+  // Points on a smooth curve through L (arrays of numbers).
+  function smooth(L, steps){
+    const out = [];
+    for (let i = 0; i < L.length - 1; i++){
+      const a = L[Math.max(0, i - 1)], b = L[i], c = L[i + 1], d = L[Math.min(L.length - 1, i + 2)];
+      for (let s = 0; s < steps; s++){
+        const t = s / steps;
+        out.push(b.map((x, n) => x + .5 * t * (c[n] - a[n] + t * (2 * a[n] - 5 * x + 4 * c[n] - d[n] + t * (3 * (x - c[n]) + d[n] - a[n])))));
+      }
+    }
+    return out.concat([L[L.length - 1]]);
+  }
+
+  // A rounded, shaded tube through screen points Q with radii in metres. The
+  // outline is left off the first `open` of it, where it joins the hand.
+  function paintTube(g, Q, radii, open){
+    const L = smooth(Q.map((q, i) => [q[0], q[1], radii[i] * q[3]]), 7);
+    const outline = (from, grow, shift) => {
+      const left = [], right = [];
+      for (let i = from; i < L.length; i++){
+        const a = L[Math.max(0, i - 1)], b = L[Math.min(L.length - 1, i + 1)], [x0, y0, r0] = L[i];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+        const r = r0 * grow, x = x0 - r0 * shift * .7, y = y0 - r0 * shift;
+        left.push([x + nx * r, y + ny * r]); right.push([x - nx * r, y - ny * r]);
+      }
+      g.beginPath();
+      left.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p));
+      right.reverse().forEach(p => g.lineTo(...p));
+      g.closePath();
+      for (const i of [from, L.length - 1]){ // round ends
+        const [x, y, r] = L[i];
+        g.moveTo(x - r * shift * .7 + r * grow, y - r * shift); g.arc(x - r * shift * .7, y - r * shift, r * grow, 0, 2 * Math.PI, true);
+      }
+    };
+    const fillAll = color => { g.fillStyle = color; g.fill("nonzero"); };
+    outline(Math.round(open * (L.length - 1)), 1.09, 0); fillAll(rgb(SKIN.edge));
+    const N = 7;
+    for (let s = 0; s < N; s++){
+      outline(0, 1 - s * .125, s * .055);
+      fillAll(rgb(blend(SKIN.dark, SKIN.light, Math.pow(s / (N - 1), .8))));
+    }
+  }
+
+  // The arm goes between the palm's outline and its skin, so the wrist has no seam.
+  function paintPalm(g, pr, P, k, eye, paintArm){
+    const Q = P.map(pr), size = Q[9][3], wide = mul(unit(sub(P[17], P[5])), .012);
+    const H = hull([1, 2, 5, 9, 13, 17].map(j => Q[j]).concat([pr(add(P[0], wide)), pr(sub(P[0], wide))]));
+    const trace = (lift = 0) => { g.beginPath(); H.forEach((p, i) => i ? g.lineTo(p[0] - lift * .7, p[1] - lift) : g.moveTo(p[0] - lift * .7, p[1] - lift)); g.closePath(); };
+    g.lineJoin = "round";
+    trace(); g.lineWidth = .0215 * size; g.strokeStyle = rgb(SKIN.edge); g.stroke();
+    paintArm();
+    g.lineJoin = "round";
+    const N = 6;
+    for (let s = 0; s < N; s++){
+      const c = rgb(blend(SKIN.dark, SKIN.light, .85 * s / (N - 1)));
+      trace(s * .0006 * size); g.lineWidth = (.0195 - s * .0033) * size; g.strokeStyle = g.fillStyle = c; g.stroke(); g.fill();
+    }
+    const back = mul(backOf(P), BACK[k]);
+    if (dot(back, sub(eye, P[9])) <= 0) return;
+    g.lineCap = "round";
+    for (const j of [5, 9, 13, 17]){ // tendons and knuckles
+      const a = pr(add(mix([P[0]], [P[j]], .4)[0], mul(back, .009))), b = pr(add(P[j], mul(back, .009)));
+      const gr = g.createLinearGradient(a[0], a[1], b[0], b[1]);
+      gr.addColorStop(0, "rgba(240,190,155,0)"); gr.addColorStop(1, "rgba(240,190,155,.28)");
+      g.strokeStyle = gr; g.lineWidth = .004 * size; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    }
+  }
+
+  function paintFinger(g, pr, P, f, k, eye){
+    const thumb = f === 1, J = [0, 1, 2, 3].map(i => P[f + i]);
+    const thin = f === 17 ? .85 : f === 5 || f === 13 ? .96 : 1;
+    paintTube(g, J.map(pr), (thumb ? [.0125, .0112, .0102, .0082] : [.0103, .0094, .0086, .0072]).map(r => r * thin), thumb ? .3 : .22);
+
+    // The side of the finger that carries the nail.
+    const palm = mul(backOf(P), BACK[k]), across = unit(sub(P[17], P[5]));
+    const side = dir => {
+      if (!thumb){
+        const v = cross(dir, across), w = mul(v, dot(cross(unit(sub(P[9], P[0])), across), palm) < 0 ? -1 : 1);
+        return unit(w);
+      }
+      const v = sub(palm, mul(across, .9));
+      return unit(sub(v, mul(dir, dot(v, dir))));
+    };
+    g.lineCap = "round";
+    for (const i of [1, 2]){ // creases over the joints
+      const dir = unit(sub(J[i + 1], J[i - 1])), up = side(dir), lat = cross(dir, up), r = (i === 1 ? .0092 : .0084) * thin;
+      if (dot(up, sub(eye, J[i])) < 0) continue;
+      for (const o of [-.0013, .0013]){
+        g.beginPath();
+        for (let s = -4; s <= 4; s++){
+          const a = s * .17, q = pr(add(add(J[i], mul(dir, o * (1 + .25 * s * s / 4))), add(mul(up, r * Math.cos(a)), mul(lat, r * Math.sin(a)))));
+          s === -4 ? g.moveTo(q[0], q[1]) : g.lineTo(q[0], q[1]);
+        }
+        g.strokeStyle = "rgba(110,58,38,.45)"; g.lineWidth = .0007 * pr(J[i])[3]; g.stroke();
+      }
+    }
+    const dir = unit(sub(J[3], J[2])), up = side(dir), lat = cross(dir, up), r = (thumb ? .0094 : .0078) * thin;
+    const c = add(J[3], mul(dir, -.0005));
+    if (dot(up, unit(sub(eye, c))) < .08) return;
+    const nail = (grow, slip) => {
+      g.beginPath();
+      for (let i = 0; i < 24; i++){
+        const t = i / 24 * 2 * Math.PI, x = Math.sin(t), y = Math.cos(t);
+        const a = .85 * grow * Math.sign(x) * Math.pow(Math.abs(x), .8), l = .0066 * grow * Math.sign(y) * Math.pow(Math.abs(y), .8) + slip;
+        const q = pr(add(add(c, mul(dir, l)), add(mul(up, r * .98 * Math.cos(a)), mul(lat, r * Math.sin(a)))));
+        i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+      }
+      g.closePath();
+    };
+    nail(1.1, 0); g.fillStyle = "rgba(120,66,48,.75)"; g.fill();
+    nail(.98, 0); g.fillStyle = "#f3e3d4"; g.fill();      // the free edge
+    nail(.92, -.0009); g.fillStyle = "#e6b09c"; g.fill();
+    nail(.45, .0005); g.fillStyle = "rgba(255,240,230,.45)"; g.fill();
+  }
+
+  // Sleeve with a gold-edged cuff; the far end fades out.
+  const cloth = document.createElement("canvas");
+  function paintSleeve(main, pr, arm){
+    const a = pr(arm(.045)), b = pr(arm(.175)), ra = .031 * a[3], rb = .04 * b[3];
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    // Painted on a canvas of its own, so that the cloth can be faded as one.
+    const x0 = Math.floor(Math.min(a[0], b[0]) - rb * 1.5), y0 = Math.floor(Math.min(a[1], b[1]) - rb * 1.5);
+    const g = cloth.getContext("2d");
+    cloth.width = Math.ceil(Math.abs(dx) + rb * 3); cloth.height = Math.ceil(Math.abs(dy) + rb * 3);
+    g.translate(-x0, -y0);
+    let nx = -uy, ny = ux;
+    if (nx * -.6 + ny * -.8 < 0){ nx = -nx; ny = -ny; } // n points to the lit side
+    const at = (s, w) => { // s along the arm, w across it
+      const r = (ra + (rb - ra) * s) * w, bow = ra * .28 * Math.sqrt(Math.max(0, 1 - w * w)) * (1 - s);
+      return [a[0] + dx * s + nx * r - ux * bow, a[1] + dy * s + ny * r - uy * bow];
+    };
+    const band = (s0, s1, w0, w1, color) => {
+      g.beginPath();
+      for (let i = 0; i <= 10; i++) g.lineTo(...at(s0, w0 + (w1 - w0) * i / 10));
+      for (let i = 10; i >= 0; i--) g.lineTo(...at(s1, w0 + (w1 - w0) * i / 10));
+      g.closePath(); g.fillStyle = color; g.fill();
+    };
+    const across = (c, s) => { // shaded from the lit side to the dark one
+      const p = at(s, 1), q = at(s, -1), gr = g.createLinearGradient(p[0], p[1], q[0], q[1]);
+      [[0, .8], [.3, 1.25], [.6, .9], [1, .45]].forEach(([x, f]) => gr.addColorStop(x, rgb(c, f)));
+      return gr;
+    };
+    band(0, 1, 1, -1, across([44, 112, 116], .5));
+    g.lineCap = "round";
+    for (const [w, s0, s1] of [[.55, .3, .75], [.05, .24, .6], [-.45, .34, .8]]){ // folds
+      const p = at(s0, w), q = at(s1, w * .7 + .12), m = at((s0 + s1) / 2, w + .1);
+      g.strokeStyle = "rgba(8,36,40,.28)"; g.lineWidth = ra * .09; g.beginPath(); g.moveTo(...p); g.quadraticCurveTo(...m, ...q); g.stroke();
+    }
+    const fade = g.createLinearGradient(a[0], a[1], b[0], b[1]);
+    fade.addColorStop(.4, "#000"); fade.addColorStop(1, "rgba(0,0,0,0)");
+    g.globalCompositeOperation = "destination-in"; g.fillStyle = fade; g.fillRect(x0, y0, cloth.width, cloth.height);
+    g.globalCompositeOperation = "source-over";
+    band(0, .15, 1.04, -1.04, across([206, 158, 72], 0));
+    band(.035, .115, 1.04, -1.04, across([136, 34, 50], 0));
+    for (let i = 0; i < 9; i++){ // stitched dots
+      const p = at(.075, .88 - i * .22);
+      g.fillStyle = "rgba(244,208,124,.9)"; g.beginPath(); g.arc(p[0], p[1], ra * .05, 0, 2 * Math.PI); g.fill();
+    }
+    main.drawImage(cloth, x0, y0);
+  }
+
   function create(canvas){
     const g = canvas.getContext("2d");
-    let cam = [...VIEWS.front], last = null, drag = null;
+    let cam = [...VIEWS.front], last = null, drag = null, layers = null, layerKey = "";
 
-    function draw(prev, next, since, until, beat){
-      last = [prev, next, since, until, beat];
+    // `moves`: what each hand is doing, as pose() takes it.
+    function draw(moves){
+      last = moves;
       const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
       const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
       if (!w || !h) return;
@@ -86,78 +419,65 @@
       });
       const path = P => { g.beginPath(); P.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); };
 
-      const hands = [0, 1].map(k => pose(k, prev, next, since, until, beat));
+      // The drums only change when the view does, so each is painted once.
+      const key = [w, h, ...cam, !!drag].join(); // coarser while being turned
+      if (key !== layerKey){
+        layerKey = key;
+        layers = [0, 1].map(k => {
+          const layer = document.createElement("canvas");
+          layer.width = w; layer.height = h;
+          paintDrum(layer.getContext("2d"), k, pr, cam, !!drag);
+          return layer;
+        });
+      }
+
+      const hands = [0, 1].map(k => pose(k, moves[k]));
       const order = [0, 1].sort((a, b) => pr(DATA.drums[b].c)[2] - pr(DATA.drums[a].c)[2]);
       for (const k of order) drawDrum(k);
 
       function drawDrum(k){
         const d = DATA.drums[k];
-        const shape = k ? [[0, 1.02], [.05, 1.06], [.12, .98], [.18, .75], [.2, .5]] : [[0, 1.02], [.06, 1.12], [.14, 1.2], [.2, 1.18]];
-        const body = shape.map(([l, q]) => ring(d, add(d.c, mul(d.n, -l)), d.r * q, 36)).flat();
-        const xs = body.map(p => p[0]);
-        const gr = g.createLinearGradient(Math.min(...xs), 0, Math.max(...xs), 0);
-        (k ? ["#6d5a33", "#d9bd7c", "#f0dca6", "#8a6f3c", "#4d3d20"] : ["#3d2016", "#8a4e30", "#a9653f", "#6b3a24", "#2e170f"])
-          .forEach((c, i) => gr.addColorStop(i / 4, c));
-        path(hull(body)); g.fillStyle = gr; g.fill();
-        const rim = ring(d, d.c, d.r);
-        path(rim); g.fillStyle = "#c9b48f"; g.fill();
-        g.lineWidth = Math.max(1.5, .004 * pr(d.c)[3]); g.strokeStyle = "#a38c66";
-        g.setLineDash([g.lineWidth * 1.6, g.lineWidth * .8]); g.stroke(); g.setLineDash([]);
-        path(ring(d, d.c, d.r * .88)); g.fillStyle = "#f1e8d4"; g.fill();
-        path(ring(d, d.c, d.r * .64)); g.fillStyle = "#fbf6ea"; g.fill();
-        path(ring(d, d.spot, d.spotR)); g.fillStyle = "#2a2b30"; g.fill();
-        g.save(); path(rim); g.clip();
+        g.drawImage(layers[k], 0, 0);
+        g.save(); path(ring(d, d.c, d.r)); g.clip();
         // A ring spreads from where the finger landed.
+        const { prev, since } = moves[k];
         const clip = prev && BOLS[prev] && BOLS[prev][k];
         if (clip && since < .4){
           const p = joints(clip, k, DATA.pre)[HIT[clip][k]];
           path(ring(d, sub(p, mul(d.n, height(p, d))), .01 + since * .14));
           g.lineWidth = .006 * pr(p)[3]; g.strokeStyle = "#e0702a"; g.globalAlpha = 1 - since / .4; g.stroke(); g.globalAlpha = 1;
         }
-        g.lineCap = "round"; g.strokeStyle = "rgba(30,15,10,.2)"; // shadows
-        for (const [a, b, R] of BONES){
-          const [p, q] = [a, b].map(j => pr(sub(hands[k][j], mul(d.n, height(hands[k][j], d)))));
-          g.lineWidth = 2 * R * p[3]; g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
+        // Shadows, as one shape so that overlapping fingers don't darken it.
+        for (const [grow, alpha] of [[1.5, .1], [1, .2]]){
+          g.beginPath();
+          for (const [a, b, ra, rb] of BONES){
+            const [p, q] = [a, b].map(j => pr(sub(hands[k][j], mul(d.n, height(hands[k][j], d)))));
+            const t = Math.atan2(q[1] - p[1], q[0] - p[0]), r1 = ra * grow * p[3], r2 = rb * grow * q[3];
+            g.moveTo(p[0] + r1 * Math.cos(t + Math.PI / 2), p[1] + r1 * Math.sin(t + Math.PI / 2));
+            g.arc(p[0], p[1], r1, t + Math.PI / 2, t - Math.PI / 2); g.arc(q[0], q[1], r2, t - Math.PI / 2, t + Math.PI / 2);
+            g.closePath();
+          }
+          g.fillStyle = `rgba(40,20,10,${alpha})`; g.fill("nonzero");
         }
         g.restore();
       }
 
       // Hands: every part sorted far to near.
-      const items = [];
+      const eye = mul([sy * cp, sp, cy * cp], dist), items = [];
       hands.forEach((P, k) => {
-        const q = P.map(pr), e = sub(DATA.drums[k].elbow, P[0]);
-        const arm = pr(add(P[0], mul(e, .11 / Math.hypot(...e))));
-        items.push({ z: (q[0][2] + arm[2]) / 2, a: q[0], b: arm, ra: .021, rb: .026, arm: true });
-        const palm = [0, 1, 2, 5, 9, 13, 17].map(j => q[j]);
-        items.push({ z: palm.reduce((s, p) => s + p[2], 0) / 7, palm });
-        for (const [a, b, ra, rb] of BONES) items.push({ z: (q[a][2] + q[b][2]) / 2, a: q[a], b: q[b], ra, rb });
+        const depth = L => L.reduce((s, p) => s + pr(p)[2], 0) / L.length;
+        const along = unit(sub(DATA.drums[k].elbow, P[0])), arm = m => add(P[0], mul(along, m));
+        const paintArm = () => {
+          paintTube(g, [arm(.06), arm(.03), P[0]].map(pr), [.0225, .0225, .0245], 0);
+          paintSleeve(g, pr, arm);
+        };
+        items.push({ z: depth([0, 1, 5, 9, 13, 17].map(j => P[j])), paint: () => paintPalm(g, pr, P, k, eye, paintArm) });
+        for (const f of [1, 5, 9, 13, 17]) items.push({ z: depth([1, 2, 3].map(i => P[f + i])), paint: () => paintFinger(g, pr, P, f, k, eye) });
       });
-      items.sort((a, b) => b.z - a.z);
-      const capsule = (a, b, ra, rb) => {
-        const t = Math.atan2(b[1] - a[1], b[0] - a[0]);
-        g.beginPath(); g.arc(a[0], a[1], ra, t + Math.PI / 2, t - Math.PI / 2); g.arc(b[0], b[1], rb, t - Math.PI / 2, t + Math.PI / 2); g.closePath();
-      };
-      for (const o of items){
-        const base = o.arm ? "#6f8071" : "#b9795a", edge = o.arm ? "#48564b" : "#7d4a33";
-        if (o.palm){
-          const P = hull(o.palm);
-          path(P); g.lineJoin = "round";
-          g.lineWidth = .019 * P[0][3]; g.strokeStyle = edge; g.stroke();
-          g.lineWidth = .0165 * P[0][3]; g.strokeStyle = base; g.stroke();
-          g.fillStyle = base; g.fill();
-          continue;
-        }
-        const ra = o.ra * o.a[3], rb = o.rb * o.b[3];
-        capsule(o.a, o.b, ra, rb); g.fillStyle = base; g.fill();
-        g.lineWidth = Math.max(1, ra * .14); g.strokeStyle = edge; g.stroke();
-        if (!o.arm){
-          capsule([o.a[0] - ra * .25, o.a[1] - ra * .3], [o.b[0] - rb * .25, o.b[1] - rb * .3], ra * .42, rb * .42);
-          g.fillStyle = "rgba(255,225,200,.22)"; g.fill();
-        }
-      }
+      items.sort((a, b) => b.z - a.z).forEach(o => o.paint());
     }
 
-    const redraw = () => { if (last) draw(...last); };
+    const redraw = () => { if (last) draw(last); };
     // Drag sideways to turn, up and down to tilt (a vertical swipe on a phone still scrolls the page).
     canvas.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener("pointermove", e => {
@@ -167,12 +487,12 @@
       drag = [e.clientX, e.clientY];
       redraw();
     });
-    for (const ev of ["pointerup", "pointercancel"]) canvas.addEventListener(ev, () => { drag = null; });
+    for (const ev of ["pointerup", "pointercancel"]) canvas.addEventListener(ev, () => { drag = null; redraw(); });
     if ("ResizeObserver" in window) new ResizeObserver(redraw).observe(canvas);
 
     return {
       draw,
-      rest(){ draw(null, null, 0, 1, 1); },
+      rest(){ draw([0, 1].map(() => ({ prev: null, next: null, since: 0, until: 1, beat: 1 }))); },
       view(name){ cam = [...VIEWS[name]]; redraw(); },
       knows: bol => !!BOLS[bol]
     };
