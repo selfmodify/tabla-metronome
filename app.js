@@ -297,6 +297,7 @@
     na:   { ring: [[1,0.12],[2,0.85],[3,0.3],[4,0.12]], tick: 0.3 },
     ta:   { ring: [[1,0.12],[2,0.85],[3,0.3],[4,0.12]], tick: 0.3 },
     tin:  { ring: [[1,0.8],[2,0.25],[3,0.08]], tick: 0.18 },
+    tun:  { ring: [[1,0.95],[2,0.12],[3,0.04]], tick: 0.1 },
     ti:   { slap: 0.55, slapFreq: 2200 },
     ra:   { slap: 0.5, slapFreq: 2600 },
     ki:   { slap: 0.5, slapFreq: 1500 },
@@ -338,16 +339,22 @@
   // synthesized ones for the bols below. A bol made of strokes on both drums
   // can be played as two recordings at once.
   const RECORDED = {
-    Dha: ["Dha"], Tin: ["Tin"], Na: ["Na"], Ta: ["Na"], Ge: ["Ge"], Dhin: ["Tin", "Ge"],
+    Dha: ["Dha"], Tin: ["Tin"], Na: ["Na"], Ta: ["Na"], Ge: ["Ge"], Dhin: ["Dhin"], Tun: ["Tun"],
     Ti: ["Ti"], Ra: ["Re"], Ki: ["Ki"], Ka: ["Ki"]
   };
-  const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"], Ti: ["dayan"], Re: ["dayan"], Ki: ["bayan"] };
+  const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"], Ti: ["dayan"], Re: ["dayan"], Ki: ["bayan"], Tun: ["dayan"], Dhin: ["dayan", "bayan"] };
+  // Phrases recorded as a whole: where each bol starts in the recording, and
+  // the longest time between bols it suits (seconds); slower, they are played singly.
+  const RUNS = {
+    TiReKiTe: { bols: ["Ti", "Ra", "Ki", "Ti"], starts: [0, 0.101, 0.19, 0.293], slowest: 0.2 },
+    TiTe: { bols: ["Ti", "Ti"], starts: [0, 0.255], slowest: 0.55 }
+  };
   const strokeBuffers = {};
   let ringing = []; // strokes still sounding: { gain, level, drums, end }
 
   function loadStrokes(){
     const s = document.createElement("script");
-    s.src = "tabla-sounds.js?v=1.1.0";
+    s.src = "tabla-sounds.js?v=1.4.0";
     s.onload = () => {
       const decoder = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
       Object.entries(window.TABLA_SOUNDS).forEach(([stroke, base64]) => {
@@ -383,6 +390,24 @@
       source.start(time);
       ringing.push({ gain, level, drums: STROKE_DRUMS[s], end: time + source.buffer.duration });
     });
+    return true;
+  }
+
+  // Bol `i` of a recorded phrase. Returns false if it isn't loaded.
+  function playRunBol({ name, i }, accent, time){
+    const buffer = strokeBuffers[name], { bols, starts } = RUNS[name];
+    if (!buffer) return false;
+    const source = audioCtx.createBufferSource(), fade = audioCtx.createGain(), gain = audioCtx.createGain();
+    const length = (starts[i + 1] || buffer.duration) - starts[i];
+    const level = accent === "sam" ? 0.95 : accent === "tali" ? 0.84 : 0.76;
+    source.buffer = buffer;
+    gain.gain.value = level;
+    fade.gain.setValueAtTime(1, time);
+    fade.gain.setValueAtTime(1, time + length - 0.012);
+    fade.gain.linearRampToValueAtTime(0, time + length);
+    source.connect(fade).connect(gain).connect(masterGain);
+    source.start(time, starts[i], length);
+    ringing.push({ gain, level, drums: [bols[i] === "Ki" ? "bayan" : "dayan"], end: time + length });
     return true;
   }
 
@@ -537,7 +562,7 @@
   // "Play kayda bols": the strokes of each beat wait here until they are due,
   // so that Stop also stops the rest of the beat.
   let playKaydaBols = localStorage.getItem("tablaKaydaPlayBols") === "true";
-  let kaydaStrokes = []; // { time, accent, sounds }
+  let kaydaStrokes = []; // { time, accent, sounds, run }
   const sectionStrokes = new WeakMap(); // section -> strokes of each beat
 
   function strokesFor(section){
@@ -548,9 +573,9 @@
   const DRUM_OF = { Dha: ["dayan", "bayan"], Dhin: ["dayan", "bayan"], Ge: ["bayan"], Ki: ["bayan"], Ka: ["bayan"] };
   function playKaydaStrokes(until){
     while (kaydaStrokes.length && kaydaStrokes[0].time < until){
-      const { time, accent, sounds } = kaydaStrokes.shift();
+      const { time, accent, sounds, run } = kaydaStrokes.shift();
       dampDrums(sounds.flatMap(s => DRUM_OF[s] || ["dayan"]), time);
-      sounds.forEach(s => playBol(s, accent, time));
+      if (!run || !playRunBol(run, accent, time)) sounds.forEach(s => playBol(s, accent, time));
     }
   }
 
@@ -559,7 +584,22 @@
   function kaydaBeatStrokes(k, time){
     if (!playKaydaBols || !k || k.rest) return null;
     const strokes = strokesFor(kayda.sections[k.sec])[k.beat];
-    return strokes && strokes.map(s => ({ ...s, time: time + s.at * secondsPerBeat() }));
+    return strokes && markRuns(strokes.map(s => ({ ...s, time: time + s.at * secondsPerBeat() })));
+  }
+
+  // Finds the evenly spaced phrases in RUNS; `run` is a bol's place in one.
+  function markRuns(strokes){
+    for (let i = 0; i + 1 < strokes.length; i++){
+      const gap = strokes[i + 1].time - strokes[i].time;
+      const name = Object.keys(RUNS).find(n => gap <= RUNS[n].slowest && RUNS[n].bols.every((bol, j) => {
+        const s = strokes[i + j];
+        return s && s.sounds.length === 1 && s.sounds[0] === bol && Math.abs(s.time - strokes[i].time - j * gap) < 0.001;
+      }));
+      if (!name) continue;
+      RUNS[name].bols.forEach((_, j) => { strokes[i + j].run = { name, i: j }; });
+      i += RUNS[name].bols.length - 1;
+    }
+    return strokes;
   }
 
   function scheduleNote(beatNumber, time){
@@ -571,8 +611,8 @@
     addHandMoves(handMoves, beatNumber, time, kaydaPlays);
     const accent = beatTable[beatNumber].accent;
     const bol = TAALS[currentTaalKey].bols[beatNumber];
-    if (kaydaPlays) kaydaPlays.forEach(({ time, at, sounds }) => {
-      if (sounds.length) kaydaStrokes.push({ time, accent: at === 0 ? accent : "", sounds });
+    if (kaydaPlays) kaydaPlays.forEach(({ time, at, sounds, run }) => {
+      if (sounds.length) kaydaStrokes.push({ time, accent: at === 0 ? accent : "", sounds, run });
     });
     if (USE_AUDIO_SAMPLES){
       if (!kaydaPlays) playSample(bol, time, accent);
@@ -794,7 +834,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.5.0";
+        s.src = "hand-view.js?v=1.13.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);

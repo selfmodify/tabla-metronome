@@ -141,7 +141,8 @@
     // "TitKit" is another way to write TiReKiTe: its first small t is the Re.
     if (text === "t" && /^(ti|te)$/.test(prev || "") && /^k/.test(next || "")) return ["Ra"];
     if (/^(ti|te|t)$/.test(text)) return ["Ti"];
-    return ["Tin"]; // tin, tun, tha, din...
+    if (/^th?u/.test(text)) return ["Tun"];
+    return ["Tin"]; // tin, tha, din...
   }
 
   function strokesOf(beats) {
