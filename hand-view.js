@@ -56,6 +56,13 @@
   const points = v => Array.from({ length: 21 }, (_, j) => [v[j * 3] / 1e4, v[j * 3 + 1] / 1e4, v[j * 3 + 2] / 1e4]);
   const mix = (A, B, t) => A.map((p, j) => add(mul(p, 1 - t), mul(B[j], t)));
 
+  // Na is played where Dha is, on the kinar; it was tracked a few mm further in.
+  {
+    const na = joints("Na", 0, DATA.pre), dha = joints("Dha", 0, DATA.pre);
+    const off = sub(dha[8], na[8]).map(x => x * 1e4);
+    DATA.clips.Na[0] = DATA.clips.Na[0].map(f => f.map((x, i) => x + off[i % 3]));
+  }
+
   // A recorded transition, stretched to the time there is. Null if there is
   // none, or if it would be much slower than it was ever played.
   function flow(hand, a, b, since, beat){
@@ -154,7 +161,7 @@
       line([[q[0] - y * m, q[1] + x * m], [q[0] + y * m, q[1] - x * m]], gr, tube * .16);
     }
     // Tuning blocks of the dayan: wooden cylinders lying across the straps.
-    const STRAPS = 16, BLOCK = { l: .088, r: .0105, half: .021 };
+    const STRAPS = 16, BLOCK = { l: .088, r: .0098, half: .021 };
     function block(t){
       const n = normal(BLOCK.l, t), axis = add(mul(d.u, -Math.sin(t)), mul(d.w, Math.cos(t))), down = cross(axis, n);
       const c = at(BLOCK.l, t, BLOCK.r * .95);
@@ -183,43 +190,17 @@
       const all = Array.from({ length: STRAPS / 2 }, (_, i) => i * 2 / STRAPS * TAU).filter(t => faces(BLOCK.l, t) === near);
       for (const t of all.sort((a, b) => pr(at(BLOCK.l, b))[2] - pr(at(BLOCK.l, a))[2])) block(t);
     };
-    blocks(false); // those that only peep out from behind the body
-
-    // Body, in small patches: grained wood, or polished brass.
-    const ROWS = coarse ? 12 : dayan ? 32 : 56, COLS = coarse ? 40 : dayan ? 108 : 200;
-    for (let r = ROWS - 1; r >= 0; r--) for (let c = 0; c < COLS; c++){
-      const l0 = r / ROWS * deep, l1 = (r + 1) / ROWS * deep, t0 = c / COLS * TAU, t1 = (c + 1) / COLS * TAU;
-      const l = (l0 + l1) / 2, t = (t0 + t1) / 2;
-      if (![[l0, t0], [l0, t1], [l1, t0], [l1, t1]].some(q => faces(...q))) continue;
-      const n = normal(l, t), p = at(l, t);
-      let color;
-      if (dayan){
-        const wave = t * 19 + Math.sin(l * 34 + t * 3) * .9;
-        const grain = .5 + .25 * Math.sin(wave) + .15 * Math.sin(wave * 2.7 + 1) + .1 * Math.sin(t * 60);
-        color = rgb(blend([84, 38, 20], [164, 88, 46], grain), .38 + .8 * diffuse(n), 95 * shine(n, p, 26));
-      } else {
-        const v = unit(sub(eye, p)), m = sub(mul(n, 2 * dot(n, v)), v); // what the metal reflects
-        const sky = ease((m[1] + .25) / .9), floor = ease((-m[1] - .1) / .8);
-        const f = .5 + .62 * sky + .3 * floor + .16 * Math.sin(dot(m, [cy, 0, -sy]) * 7);
-        color = rgb([232, 164, 74], f, 150 * shine(n, p, 40) + 22 * sky);
-      }
-      const P = [pr(at(l0, t0)), pr(at(l0, t1)), pr(at(l1, t1)), pr(at(l1, t0))];
-      fill(P, color); g.strokeStyle = color; g.lineWidth = 1; g.stroke();
-    }
-
-    // A curve over the body, where it faces the viewer.
-    const curve = (f, n = 30) => {
+    // A curve over the body, where it faces the viewer; a lower `limit` follows
+    // it further round, as far as something raised above the body can be seen.
+    const curve = (f, n = 30, limit = 0) => {
       const runs = [[]];
       for (let i = 0; i <= n; i++){
         const [l, t, lift] = f(i / n);
-        if (faces(l, t)) runs[runs.length - 1].push(pr(at(l, t, lift)));
+        if (dot(normal(l, t), unit(sub(eye, at(l, t)))) > limit) runs[runs.length - 1].push(pr(at(l, t, lift)));
         else if (runs[runs.length - 1].length) runs.push([]);
       }
       return runs.filter(r => r.length > 1);
     };
-    if (!dayan) for (const l of [.04, .044, .085, .09, .13, .135]) // engraved bands
-      for (const r of curve(s => [l, s * TAU, 0], 120)){ line(r, "rgba(90,55,15,.55)", px(.0016)); }
-
     const rope = ROPES[k];
     // Leather straps laced between the rim and the foot, over tuning blocks.
     const low = deep - .014;
@@ -229,26 +210,74 @@
       const l = rope.deep + s * (low - rope.deep);
       let lift = .002 + hang * Math.exp(-((s / .22) ** 2));
       if (dayan && i % 2 === 0){ // pulled tight over a block
-        const top = radius(BLOCK.l) + BLOCK.r * 1.95 + .002, flat = .006;
-        const straight = l < BLOCK.l ? rope.R + rope.a - .004 + (top - rope.R - rope.a + .004) * clamp((l - rope.deep) / (BLOCK.l - flat - rope.deep), 0, 1)
-          : top + (radius(low) + .002 - top) * clamp((l - BLOCK.l - flat) / (low - BLOCK.l - flat), 0, 1);
-        lift = Math.max(.002, straight - radius(l));
+        const top = radius(BLOCK.l) + BLOCK.r * 1.95 + .0045;
+        const from = rope.R + rope.a - .004, to = radius(low) + .002;
+        const taut = l => l < BLOCK.l ? from + (top - from) * (l - rope.deep) / (BLOCK.l - rope.deep) : top + (to - top) * (l - BLOCK.l) / (low - BLOCK.l);
+        let sum = 0; // rounded where it goes over the block
+        for (let j = -4; j <= 4; j++) sum += taut(clamp(l + j * .006, rope.deep, low)) / 9;
+        lift = Math.max(.002, sum - radius(l));
       }
       return [l, (i + side * s * .5) / STRAPS * TAU, lift];
     };
-    blocks(true);
-    for (let i = 0; i < STRAPS; i++) for (const side of [-1, 1]){
-      const f = .5 + .6 * diffuse(normal(.1, i / STRAPS * TAU));
-      for (const r of curve(strap(i, side))){
-        const width = px(dayan ? .0062 : .005);
-        line(r.map(p => [p[0] + width * .25, p[1] + width * .3]), "rgba(20,8,4,.45)", width * 1.1);
-        line(r, rgb([150, 112, 70], f), width);
-        line(r, rgb([232, 204, 158], f), width * .62);
+    const drawStraps = limit => {
+      for (let i = 0; i < STRAPS; i++) for (const side of [-1, 1]){
+        const f = .5 + .6 * diffuse(normal(.1, i / STRAPS * TAU));
+        for (const r of curve(strap(i, side), 30, limit)){
+          const width = px(dayan ? .0062 : .005);
+          g.lineCap = "butt";
+          line(r.map(p => [p[0] + width * .25, p[1] + width * .3]), "rgba(20,8,4,.45)", width * 1.1);
+          line(r, rgb([150, 112, 70], f), width);
+          line(r, rgb([232, 204, 158], f), width * .62);
+        }
       }
+      for (const r of curve(s => [low, s * TAU, .003], 120, limit)){ // the ring they are tied to
+        line(r, "#4a2f1a", px(.0095)); line(r, "#a37a4a", px(.006));
+      }
+      g.lineCap = "round";
+    };
+    // What shows past the body's outline goes first; the near side follows it.
+    drawStraps(-2);
+    blocks(false);
+
+    // Body: grained wood, or polished brass, painted in thin rows of gradients.
+    const bodyColor = (l, t) => {
+      const n = normal(l, t), p = at(l, t);
+      if (dayan){
+        const wave = t * 19 + Math.sin(l * 16 + t * 3) * .7;
+        const grain = .5 + .25 * Math.sin(wave) + .15 * Math.sin(wave * 2.7 + 1) + .1 * Math.sin(t * 60 + l * 8);
+        return rgb(blend([84, 38, 20], [164, 88, 46], grain), .38 + .8 * diffuse(n), 95 * shine(n, p, 26));
+      }
+      const v = unit(sub(eye, p)), m = sub(mul(n, 2 * dot(n, v)), v); // what the metal reflects
+      const sky = ease((m[1] + .25) / .9), floor = ease((-m[1] - .1) / .8);
+      const f = .5 + .62 * sky + .3 * floor + .16 * Math.sin(dot(m, [cy, 0, -sy]) * 7);
+      return rgb([232, 164, 74], f, 150 * shine(n, p, 40) + 22 * sky);
+    };
+    // Fills P with the colours `stops` ([0..1, colour]), running from a to b and
+    // level along `edge`.
+    const blendFill = (P, a, b, edge, stops) => {
+      const len = edge[0] ** 2 + edge[1] ** 2 || 1, w = [b[0] - a[0], b[1] - a[1]], k = (w[0] * edge[0] + w[1] * edge[1]) / len;
+      const gr = g.createLinearGradient(a[0], a[1], b[0] - k * edge[0], b[1] - k * edge[1]);
+      for (const [s, c] of stops) gr.addColorStop(clamp(s, 0, 1), c);
+      fill(P, gr); g.strokeStyle = gr; g.lineWidth = 1; g.stroke();
+    };
+    const ROWS = coarse ? 14 : 64, PARTS = 20, FINE = coarse ? 3 : 9;
+    for (let r = ROWS - 1; r >= 0; r--) for (let c = 0; c < PARTS; c++){
+      const l0 = r / ROWS * deep, l1 = (r + 1) / ROWS * deep, T = [];
+      for (let i = 0; i <= FINE; i++){
+        const t = (c + i / FINE) / PARTS * TAU;
+        if (faces(l0, t) || faces(l1, t)) T.push(t);
+      }
+      if (T.length < 2) continue;
+      const A = T.map(t => pr(at(l0, t))), B = T.map(t => pr(at(l1, t))), a = A[0], b = A[A.length - 1], mid = T.length >> 1;
+      const edge = [B[mid][0] - A[mid][0], B[mid][1] - A[mid][1]], w = [b[0] - a[0], b[1] - a[1]]; // level along the grain
+      const k = (w[0] * edge[0] + w[1] * edge[1]) / (edge[0] ** 2 + edge[1] ** 2 || 1), x = w[0] - k * edge[0], y = w[1] - k * edge[1];
+      blendFill([...A, ...B.reverse()], a, b, edge, T.map((t, i) => [((A[i][0] - a[0]) * x + (A[i][1] - a[1]) * y) / (x * x + y * y || 1), bodyColor((l0 + l1) / 2, t)]));
     }
-    for (const r of curve(s => [low, s * TAU, .003], 120)){ // the ring they are tied to
-      line(r, "#4a2f1a", px(.0095)); line(r, "#a37a4a", px(.006));
-    }
+    if (!dayan) for (const l of [.04, .044, .085, .09, .13, .135]) // engraved bands
+      for (const r of curve(s => [l, s * TAU, 0], 120)){ line(r, "rgba(90,55,15,.55)", px(.0016)); }
+
+    blocks(true);
+    drawStraps(-.1);
 
     // The rope: `q` goes over it, from the skin's edge (0) to its outer underside (1).
     const turn = q => q * 3.7 - .15;
@@ -266,16 +295,16 @@
     };
     // The hide bends down behind the rope.
     for (let i = 8; i >= 0; i--) fill(disc(add(d.c, mul(d.n, -rope.deep * i / 8)), d.r * (dayan ? .84 : .91) + (i ? .004 : 0)), rgb([196, 168, 124], .95 - i * .07));
-    const STEPS = coarse ? 6 : 18, step = TAU / rope.strands;
+    const STEPS = coarse ? 6 : 26, step = TAU / rope.strands;
     // Across a strand: the dark groove, then round to the next one.
-    const BANDS = [[0, .1, .42], [.1, .24, .78], [.24, .42, 1], [.42, .64, 1.1], [.64, .84, .97], [.84, 1, .72]];
+    const ROUND = [[0, .4], [.07, .5], [.2, .82], [.38, 1.04], [.52, 1.1], [.7, 1.02], [.88, .78], [1, .5]];
     const order = Array.from({ length: rope.strands }, (_, i) => i * step).sort((a, b) => pr(onRope(b, .5))[2] - pr(onRope(a, .5))[2]);
     for (const t of order) for (let j = 0; j < STEPS; j++){
-      const q0 = j / STEPS, q1 = (j + 1) / STEPS, f = .42 + .68 * diffuse(ropeNormal(t + q0 * rope.twist, (q0 + q1) / 2));
-      for (const [b0, b1, shade] of BANDS){
-        const a0 = t + b0 * step, a1 = t + b1 * step, s0 = (q0 - .5) * rope.twist, s1 = (q1 - .5) * rope.twist;
-        ropePatch(a0 + s0, a1 + s0, a0 + s1, a1 + s1, q0, q1, 0, rgb([226, 202, 160], f * shade));
-      }
+      const q0 = j / STEPS, q1 = (j + 1) / STEPS, q = (q0 + q1) / 2, f = .42 + .68 * diffuse(ropeNormal(t + step / 2 + (q - .5) * rope.twist, q));
+      const s0 = t + (q0 - .5) * rope.twist, s1 = t + (q1 - .5) * rope.twist;
+      if (!ropeFaces((s0 + s1 + step) / 2, q)) continue;
+      const A = [0, .5, 1].map(u => pr(onRope(s0 + u * step, q0))), B = [0, .5, 1].map(u => pr(onRope(s1 + u * step, q1)));
+      blendFill([...A, B[2], B[1], B[0]], A[0], A[2], [B[0][0] - A[0][0], B[0][1] - A[0][1]], ROUND.map(([s, shade]) => [s, rgb([226, 202, 160], f * shade)]));
     }
     // The bayan's straps loop over its rope.
     if (!dayan) for (let i = 0; i < STRAPS; i++){
@@ -532,9 +561,9 @@ float cone(vec3 p, vec3 a, vec3 b, float r1, float r2){ // after Inigo Quilez
 }
 float join(float a, float b, float k){ float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 float finger(vec3 p, vec3 a, vec3 b, vec3 c, vec3 d, float s){
-  float m = cone(p, a, b, .0108 * s, .0093 * s);
-  m = join(m, cone(p, b, c, .0095 * s, .0083 * s), .003);
-  return join(m, cone(p, c, d, .0085 * s, .0074 * s), .003);
+  float m = cone(p, a, b, .0104 * s, .0089 * s);
+  m = join(m, cone(p, b, c, .0089 * s, .0083 * s), .0012);
+  return join(m, cone(p, c, d, .0083 * s, .0077 * s), .0012);
 }
 float far(vec3 p, vec3 a, vec3 b, float r){ return length(p - (a + b) * .5) - length(a - b) * .5 - r; }
 float skin(vec3 p){
@@ -566,9 +595,10 @@ float skin(vec3 p){
 float sleeve(vec3 p){
   float s = dot(p - J[0], along);
   vec3 q = p - J[0] - along * s; float a = atan(dot(q, back), dot(q, cross(along, back)));
+  vec3 thin = normalize(cross(along, J[17] - J[5])); p += thin * dot(p - J[0], thin) * .28; // flat, like the wrist
   float folds = .0012 * sin(s * 210. + 2.2 * sin(a * 2.)) * smoothstep(.065, .1, s);
-  float d = cone(p, J[0] + along * .03, J[0] + along * .19, .0262, .0385) - folds - .0016 * (1. - smoothstep(.062, .064, s));
-  return max(d * .85, .044 - s);
+  float d = cone(p, J[0] + along * .03, J[0] + along * .19, .0268, .0385) - folds - .0016 * (1. - smoothstep(.062, .064, s));
+  return max(d * .68, .044 - s);
 }
 vec2 map(vec3 p){ float a = skin(p), b = sleeve(p); return a < b ? vec2(a, 0.) : vec2(b, 1.); }
 vec3 corner(int i){ return i == 0 ? vec3(1., -1., -1.) : i == 1 ? vec3(-1., -1., 1.) : i == 2 ? vec3(-1., 1., -1.) : vec3(1.); }
@@ -600,7 +630,7 @@ void main(){
   for (int i = 0; i < 94; i++){
     vec2 m = map(at);
     if (stage == 0){
-      float q = m.x / (px * t); bool hit = m.x < .00012;
+      float q = m.x / (px * t); bool hit = m.x < .00012 || (k == 71 && m.x < .001); // creeping along a crease counts
       if (q < near || hit){ near = q; tn = t; sort = m.y; }
       t += m.x; k++; at = eye + rd * t;
       if (hit || t > end || k == 72){
@@ -637,7 +667,7 @@ void main(){
     float red = 0., glow = 0.;
     for (int i = 0; i < 5; i++){
       vec3 tip = i == 0 ? J[4] : i == 1 ? J[8] : i == 2 ? J[12] : i == 3 ? J[16] : J[20], mid = i == 0 ? J[3] : i == 1 ? J[6] : i == 2 ? J[10] : i == 3 ? J[14] : J[18], base = i == 0 ? J[2] : i == 1 ? J[5] : i == 2 ? J[9] : i == 3 ? J[13] : J[17];
-      red += .8 * exp(-dot(p - tip, p - tip) / .00011) + .55 * exp(-dot(p - mid, p - mid) / .00009) + .5 * exp(-dot(p - base, p - base) / .00013);
+      red += .8 * exp(-dot(p - tip, p - tip) / .00011) + smoothstep(-.1, .5, dot(n, back)) * (.55 * exp(-dot(p - mid, p - mid) / .00009) + .5 * exp(-dot(p - base, p - base) / .00013));
       glow = max(glow, lit[i] * (1. - smoothstep(.011, .02, length(p - tip))));
     }
     vec3 albedo = mix(vec3(.50, .245, .14), vec3(.52, .19, .11), clamp(red, 0., 1.) * .75);
@@ -748,6 +778,21 @@ void main(){
     }
     const skin = createSkin(() => { if (last) draw(last); });
 
+    // The view, from far enough back for both drums to fit in the picture.
+    const corners = DATA.drums.flatMap((d, k) => [[0, 1.1], [.1, k ? 1.22 : 1.45], [k ? .22 : .25, k ? 1.1 : 1.5]].flatMap(([l, r]) =>
+      Array.from({ length: 16 }, (_, i) => add(add(d.c, mul(d.n, -l)), add(mul(d.u, d.r * r * Math.cos(i * Math.PI / 8)), mul(d.w, d.r * r * Math.sin(i * Math.PI / 8)))))));
+    function fitted(w, h){
+      const [yaw, pitch, dist, mid] = cam, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), sc = Math.min(w / 1150, h / 800) * 1400;
+      const fits = far => corners.every(p => {
+        const z0 = p[0] * sy + p[2] * cy, z = far - (p[1] * sp + z0 * cp), s = sc / z;
+        return z > .1 && Math.abs(p[0] * cy - p[2] * sy) * s < w * .49 && h * mid - (p[1] * cp - z0 * sp) * s < h * .985;
+      });
+      if (fits(dist)) return cam;
+      let near = dist, far = dist * 2;
+      for (let i = 0; i < 12; i++){ const m = (near + far) / 2; if (fits(m)) far = m; else near = m; }
+      return [yaw, pitch, far, mid];
+    }
+
     // `moves`: what each hand is doing, as pose() takes it.
     function draw(moves){
       const before = last;
@@ -757,7 +802,7 @@ void main(){
       if (!w || !h) return;
       if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
       g.clearRect(0, 0, w, h);
-      const [yaw, pitch, dist, mid] = cam;
+      const view = fitted(w, h), [yaw, pitch, dist, mid] = view;
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const sc = Math.min(w / 1150, h / 800) * 1400;
       // Screen x, y, distance from the camera, and pixels per metre there.
@@ -773,13 +818,13 @@ void main(){
       const path = P => { g.beginPath(); P.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); };
 
       // The drums only change when the view does, so each is painted once.
-      const key = [w, h, ...cam, !!drag].join(); // coarser while being turned
+      const key = [w, h, ...view, !!drag].join(); // coarser while being turned
       if (key !== layerKey){
         layerKey = key;
         layers = [0, 1].map(k => {
           const layer = document.createElement("canvas");
           layer.width = w; layer.height = h;
-          paintDrum(layer.getContext("2d"), k, pr, cam, !!drag);
+          paintDrum(layer.getContext("2d"), k, pr, view, !!drag);
           return layer;
         });
       }

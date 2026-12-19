@@ -240,6 +240,9 @@
   // ---------- Audio ----------
   function ensureAudio(){
     if (!audioCtx){
+      // An iPhone's silent switch mutes web audio unless the page says that it
+      // plays sound the way a music app does.
+      if (navigator.audioSession) try { navigator.audioSession.type = "playback"; } catch (e) { /* stays as it was */ }
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       masterGain = audioCtx.createGain();
       masterGain.gain.value = muted ? 0 : volume;
@@ -834,7 +837,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.13.0";
+        s.src = "hand-view.js?v=1.15.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
