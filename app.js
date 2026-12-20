@@ -352,12 +352,28 @@
     TiReKiTe: { bols: ["Ti", "Ra", "Ki", "Ti"], starts: [0, 0.101, 0.19, 0.293], slowest: 0.2 },
     TiTe: { bols: ["Ti", "Ti"], starts: [0, 0.255], slowest: 0.55 }
   };
+  // "Dhin Dhinagina" and "Tin Tinakina" aren't played as their bols are singly:
+  // the first stroke rings open and is stopped halfway, the second is open too. They
+  // often run over two beats ("NageDhin Dhinagina"). `unit`: the time between
+  // the last bols in the recording; `hands`: what hand-view.js calls each bol.
+  // Where that time is longer than `slowest`, only the first two strokes come from
+  // the recording.
+  const PHRASES = {
+    DhinDhinagina: { bols: ["Dhin", "Dhin", "Na", "Ge", "Na"], hands: ["Dhin1", "Dhin2"], slowest: 0.3, takes: [
+      { name: "DhinDhinagina", unit: 0.279, starts: [0.001, 0.55, 0.814, 1.102, 1.384] },
+      { name: "DhinDhinaginaFast", unit: 0.172, starts: [0.001, 0.33, 0.51, 0.675, 0.834] }] },
+    TinTinakina: { bols: ["Tin", "Tin", "Na", "Ki", "Na"], hands: ["Tin1", "Tin2"], slowest: 0.3, takes: [
+      { name: "TinTinakina", unit: 0.254, starts: [0.001, 0.489, 0.737, 1.01, 1.258] },
+      { name: "TinTinakinaFast", unit: 0.145, starts: [0.001, 0.274, 0.433, 0.571, 0.706] }] }
+  };
+  for (const { bols, takes } of Object.values(PHRASES))
+    for (const { name, starts } of takes) RUNS[name] = { bols, starts, slowest: 0, whole: true }; // found by markPhrases
   const strokeBuffers = {};
   let ringing = []; // strokes still sounding: { gain, level, drums, end }
 
   function loadStrokes(){
     const s = document.createElement("script");
-    s.src = "tabla-sounds.js?v=1.4.0";
+    s.src = "tabla-sounds.js?v=1.5.0";
     s.onload = () => {
       const decoder = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
       Object.entries(window.TABLA_SOUNDS).forEach(([stroke, base64]) => {
@@ -403,6 +419,12 @@
     const source = audioCtx.createBufferSource(), fade = audioCtx.createGain(), gain = audioCtx.createGain();
     const length = (starts[i + 1] || buffer.duration) - starts[i];
     const level = accent === "sam" ? 0.95 : accent === "tali" ? 0.84 : 0.76;
+    // Each bol of a whole phrase was recorded with the ones before still ringing.
+    if (RUNS[name].whole) ringing = ringing.filter(r => {
+      if (r.run !== name) return true;
+      r.gain.gain.setTargetAtTime(0, time, 0.008);
+      return false;
+    });
     source.buffer = buffer;
     gain.gain.value = level;
     fade.gain.setValueAtTime(1, time);
@@ -410,7 +432,7 @@
     fade.gain.linearRampToValueAtTime(0, time + length);
     source.connect(fade).connect(gain).connect(masterGain);
     source.start(time, starts[i], length);
-    ringing.push({ gain, level, drums: [bols[i] === "Ki" ? "bayan" : "dayan"], end: time + length });
+    ringing.push({ gain, level, drums: STROKE_DRUMS[bols[i]] || ["dayan"], end: time + length, run: name });
     return true;
   }
 
@@ -569,8 +591,31 @@
   const sectionStrokes = new WeakMap(); // section -> strokes of each beat
 
   function strokesFor(section){
-    if (!sectionStrokes.has(section)) sectionStrokes.set(section, KP.strokesOf(section.beats));
+    if (!sectionStrokes.has(section)) sectionStrokes.set(section, markPhrases(KP.strokesOf(section.beats)));
     return sectionStrokes.get(section);
+  }
+
+  // Finds the PHRASES in a section, across its beats; `phrase` is a bol's place
+  // in one, and the beats between its last bols.
+  function markPhrases(beats){
+    const all = beats.flatMap((strokes, b) => strokes ? strokes.filter(s => s.sounds.length).map(s => ({ s, at: b + s.at })) : [{ s: { sounds: ["?"] }, at: b }]);
+    for (let i = 0; i + 4 < all.length; i++){
+      const five = all.slice(i, i + 5), unit = five[2].at - five[1].at, first = five[1].at - five[0].at;
+      if (first < 2 * unit - 0.001 || first > 4 * unit + 0.001) continue;
+      if (Math.abs(five[3].at - five[2].at - unit) > 0.001 || Math.abs(five[4].at - five[3].at - unit) > 0.001) continue;
+      const name = Object.keys(PHRASES).find(n => PHRASES[n].bols.every((bol, j) => five[j].s.sounds.length === 1 && five[j].s.sounds[0] === bol));
+      if (name) five.forEach(({ s }, j) => { s.phrase = { name, i: j, unit }; });
+    }
+    return beats;
+  }
+
+  // How to play a bol of a phrase at this tempo.
+  function phraseRun({ phrase }){
+    if (!phrase) return {};
+    const { takes, hands, slowest } = PHRASES[phrase.name], gap = phrase.unit * secondsPerBeat(), hand = hands[phrase.i];
+    if (gap > slowest) return phrase.i > 1 ? {} : { run: { name: takes[0].name, i: phrase.i }, hand };
+    const off = t => Math.abs(Math.log(gap / t.unit)), take = takes.reduce((best, t) => off(t) < off(best) ? t : best);
+    return { run: { name: take.name, i: phrase.i }, hand };
   }
 
   const DRUM_OF = { Dha: ["dayan", "bayan"], Dhin: ["dayan", "bayan"], Ge: ["bayan"], Ki: ["bayan"], Ka: ["bayan"] };
@@ -587,7 +632,7 @@
   function kaydaBeatStrokes(k, time){
     if (!playKaydaBols || !k || k.rest) return null;
     const strokes = strokesFor(kayda.sections[k.sec])[k.beat];
-    return strokes && markRuns(strokes.map(s => ({ ...s, time: time + s.at * secondsPerBeat() })));
+    return strokes && markRuns(strokes.map(s => ({ ...s, ...phraseRun(s), time: time + s.at * secondsPerBeat() })));
   }
 
   // Finds the evenly spaced phrases in RUNS; `run` is a bol's place in one.
@@ -784,7 +829,7 @@
       moves.forEach(m => m.push({ time, bol }));
     } else {
       strokes.forEach(s => s.sounds.forEach(bol => {
-        for (const drum of DRUM_OF[bol] || ["dayan"]) moves[drum === "dayan" ? 0 : 1].push({ time: s.time, bol });
+        for (const drum of DRUM_OF[bol] || ["dayan"]) moves[drum === "dayan" ? 0 : 1].push({ time: s.time, bol: s.hand || bol });
       }));
     }
     moves.forEach(m => { while (m.length > 1 && m[1].time <= audioCtx.currentTime) m.shift(); });
@@ -838,7 +883,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.24.0";
+        s.src = "hand-view.js?v=1.29.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);

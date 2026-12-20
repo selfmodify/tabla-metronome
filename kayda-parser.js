@@ -88,7 +88,8 @@
 
   // One share of the beat per entry: { text, len, stretch, quick }.
   function sharesOf(word) {
-    const clean = word.replace(/['’]/g, "").replace(/–/g, "-");
+    // "DhiN" and "TiN" are Dhin and Tin, not a stroke and a separate Na.
+    const clean = word.replace(/['’]/g, "").replace(/–/g, "-").replace(/([Dd]hi|[Tt]i)N(?![aeiou])/g, "$1n");
     const mixed = /[a-z]/.test(clean);
     const syls = (mixed && syllablesOf(clean, true)) || syllablesOf(clean, false);
     if (!syls || !syls.length) return null;
@@ -107,12 +108,18 @@
   const total = shares => shares.reduce((sum, s) => sum + s.len, 0);
   const isPowerOf2 = n => n >= 1 && Number.isInteger(Math.log2(n));
 
+  // "Dhinagina", "Tinnakina": played in fours, after a long Dhin or Tin.
+  const OPENS = /^(dhin|tin)$/;
+  const isDhinagina = s => s.length >= 4 && /^(dhin?|tin?)$/.test(s[0].text) && /^n+a$/.test(s[1].text) && /^[gk]h?[aei]$/.test(s[2].text) && /^na$/.test(s[3].text);
+
   function fitShares(shares, inThrees) {
     const fits = list => isPowerOf2(total(list)) || (inThrees && total(list) % 3 === 0);
     if (fits(shares)) return shares;
     const stretched = shares.map(s => ({ ...s }));
     for (let i = stretched.length - 1; i >= 0; i--) {
       if (!stretched[i].stretch) continue;
+      // In "NageDhinDhinagina" it is the first Dhin that is long.
+      if (i && isDhinagina(stretched.slice(i)) && OPENS.test(stretched[i - 1].text)) continue;
       stretched[i].len = 2;
       if (fits(stretched)) return stretched;
     }
@@ -161,7 +168,7 @@
     const inThrees = threes > twos;
     return words.map((parts, w) => parts && parts.flatMap((part, p) => {
       const after = parts[p + 1] || (words[w + 1] || [])[0]; // what follows, perhaps on the next beat
-      const shares = fitShares(part, inThrees);
+      const shares = fitShares(part, inThrees && !(after && OPENS.test(part[part.length - 1].text) && isDhinagina(after)));
       const unit = 1 / parts.length / total(shares);
       let at = p / parts.length;
       return shares.flatMap((s, i) => {
