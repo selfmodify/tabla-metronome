@@ -130,8 +130,9 @@
     return shares;
   }
 
-  // The basic bols that make up a stroke, given its neighbours.
-  function soundsOf(text, prev, next) {
+  // The basic bols that make up a stroke, given its neighbours. `second`: it
+  // follows the first stroke of a TiTa (or TiTe, TeTe).
+  function soundsOf(text, prev, next, second) {
     if (text === "s") return [];
     if (text === "dha") return ["Dha"];
     // A closed dayan stroke with the open bayan: "dhiTe", "dhiRa".
@@ -142,7 +143,9 @@
     if (/^k/.test(text)) return ["Ka"];
     if (/^n/.test(text) || text === "da" || text === "ran") return ["Na"];
     if (/^r/.test(text)) return ["Ra"];
-    if (text === "ta") return /^(ti|te|ki|k)$/.test(prev || "") ? ["Ti"] : ["Ta"];
+    // TiTa: three fingers, then the pointer on the same spot, as for Ra.
+    if (second && (text === "ta" || text === "te")) return ["Ra"];
+    if (text === "ta") return /^(ki|k)$/.test(prev || "") ? ["Ti"] : ["Ta"]; // TiRaKiTa ends with the three fingers
     if (text === "ti" && /^n/.test(next || "")) return ["Tin"]; // "TinaKena"
     if (text === "di" && /^r/.test(next || "")) return ["Ti"];
     // "TitKit" is another way to write TiReKiTe: its first small t is the Re.
@@ -166,7 +169,10 @@
       else if (n % 3 === 0 && fitShares(parts[0], false) === parts[0]) threes++;
     }
     const inThrees = threes > twos;
-    return words.map((parts, w) => parts && parts.flatMap((part, p) => {
+    // The strokes just before, also on the beat before: a TiTa may be split
+    // over two beats ("DhaTi TaDha").
+    let last = [], opened = false; // opened: the last one is the first of a TiTa
+    return words.map((parts, w) => parts ? parts.flatMap((part, p) => {
       const after = parts[p + 1] || (words[w + 1] || [])[0]; // what follows, perhaps on the next beat
       const shares = fitShares(part, inThrees && !(after && OPENS.test(part[part.length - 1].text) && isDhinagina(after)));
       const unit = 1 / parts.length / total(shares);
@@ -175,12 +181,17 @@
         const start = at;
         at += s.len * unit;
         const flam = FLAMS[s.text];
+        if (flam) { last = []; opened = false; }
         if (flam) return flam.map((text, f) => ({ text: f ? "" : s.text, at: start + f * s.len * unit / 2,
           sounds: soundsOf(text) }));
-        return [{ text: s.text, at: start,
-          sounds: soundsOf(s.text, i ? shares[i - 1].text : undefined, i + 1 < shares.length ? shares[i + 1].text : s.text === "t" && after ? after[0].text : undefined) }];
+        const sounds = soundsOf(s.text, i ? shares[i - 1].text : undefined,
+          i + 1 < shares.length ? shares[i + 1].text : s.text === "t" && after ? after[0].text : undefined, opened);
+        const ends = /^k/.test(last[1] || "") && /^(r|t$)/.test(last[0] || ""); // the Te of TiReKiTe
+        opened = /^(ti|te)$/.test(s.text) && sounds[0] === "Ti" && !ends;
+        last = [last[1], s.text];
+        return [{ text: s.text, at: start, sounds }];
       });
-    }));
+    }) : (last = [], opened = false, null));
   }
 
   // ---------- Headings, taal and tempo ----------

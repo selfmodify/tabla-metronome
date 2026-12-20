@@ -145,8 +145,12 @@
       const leaving = joints(a, hand, DATA.pre), first = sample(take.v, 0);
       return P.map((p, j) => add(p, add(mul(sub(leaving[j], first[j]), 1 - ease(u)), mul(sub(landing[j], recorded[j]), ease(u)))));
     }
+    if (hand === 0 && a !== "Dhin1" && a !== "Tin1"){ // leave from where the last stroke landed
+      const leaving = joints(a, hand, DATA.pre), first = sample(take.v, 0);
+      P = P.map((p, j) => add(p, mul(sub(leaving[j], first[j]), 1 - ease(u))));
+    }
     if (b === "Dhin2" || b === "Tin2") return P.map((p, j) => add(p, mul(sub(landing[j], recorded[j]), ease((u - .55) / .45))));
-    return P.map((p, j) => add(p, mul(to === "Dha" ? sub(landing[j], recorded[j]) : off, ease(u))));
+    return P.map((p, j) => add(p, mul(to === "Dha" || b === "Ti" ? sub(landing[j], recorded[j]) : off, ease(u))));
   }
 
   // Hand pose `since` seconds after its last stroke (bol `prev`) and `until`
@@ -593,8 +597,54 @@
     const to = unit(add(mul(n, drop), mul(level, Math.sqrt(Math.max(1e-6, full * full - drop * drop)))));
     return [L[0], L[0] + L[1], full].map(s => add(base, mul(to, s)));
   }
+  // The cameras placed the landings up to 5 mm above or below the skin, so that
+  // some hands hovered. Here each striking finger is set down on it: a fingertip
+  // joint is this high (metres) when the pad touches.
+  const TOUCH = .0065;
+  const edit = (hand, name, change) => { DATA.clips[name][hand] = DATA.clips[name][hand].map((v, i) => change(points(v), i).flat().map(x => x * 1e4)); };
+  const onSkin = (p, d) => add(p, mul(d.n, TOUCH - height(p, d)));
+  {
+    const d = DATA.drums[0], n = d.n, level = v => sub(v, mul(n, dot(v, n)));
+    // Ti: the middle, ring and little fingers lie side by side, flat across the
+    // middle of the syahi. The knuckles come down level behind them.
+    const L = { 9: LENGTHS[0][2], 13: LENGTHS[0][3], 17: LENGTHS[0][4] }, KNUCKLES = { 5: .023, 9: .021, 13: .0185, 17: .016 };
+    const land = joints("Ti", 0, DATA.pre), raise = {};
+    for (const f in KNUCKLES) raise[f] = KNUCKLES[f] - height(land[f], d);
+    raise[0] = raise[1] = raise[9];
+    const set = P => P.map((p, j) => add(p, mul(n, raise[j ? Math.floor((j - 1) / 4) * 4 + 1 : 0])));
+    const flat = set(land), way = unit(level([9, 13, 17].reduce((s, f) => add(s, sub(flat[f + 3], flat[f])), [0, 0, 0]))), across = unit(cross(n, way));
+    const toRing = f => dot(sub(flat[13], flat[f]), across);
+    for (const f in L){ // side by side: the outer two lean a little towards the ring finger
+      const dir = unit(add(way, mul(across, toRing(+f) * 3.2))), base = flat[f], long = L[f][0] + L[f][1] + L[f][2];
+      straight(base, onSkin(add(base, mul(dir, long)), d), L[f], n).forEach((p, m) => { flat[+f + 1 + m] = p; });
+    }
+    const pads = [12, 16, 20].reduce((s, j) => add(s, mul(add(flat[j], flat[j - 1]), 1 / 6)), [0, 0, 0]), move = level(sub(d.spot, pads));
+    edit(0, "Ti", (P, i) => mix(set(P).map(p => add(p, move)), flat.map(p => add(p, move)), 1 - ease(Math.abs(i - DATA.pre) / 12)));
+    // The other strokes: the whole hand comes down (or up) until its finger touches.
+    for (const name in DATA.clips) if (DATA.clips[name][0] && name !== "Ti" && !/2$/.test(name)){
+      const down = mul(n, TOUCH - height(joints(name, 0, DATA.pre)[HIT[name][0][0]], d));
+      edit(0, name, P => P.map(p => add(p, down)));
+    }
+    DATA.clips.Dhin2 = DATA.clips.Dhin1; DATA.clips.Tin2 = DATA.clips.Tin1;
+    // While the pointer plays at the edge the ring and little fingers rest on
+    // the drum, and the middle finger is held just off it.
+    for (const name of ["Dha", "Dhin", "Na", "Tin"]){
+      const P = joints(name, 0, DATA.pre), by = [[12, Math.min(0, .013 - height(P[12], d))], [16, TOUCH - height(P[16], d)], [20, TOUCH - height(P[20], d)]];
+      edit(0, name, Q => { for (const [j, h] of by) Q[j] = add(Q[j], mul(n, h)); return Q; });
+    }
+    for (const k of [0, 1]){ // waiting, the fingers lie on the skin
+      const P = points(DATA.rest[k]);
+      for (const j of [8, 12, 16, 20]) P[j] = onSkin(P[j], DATA.drums[k]);
+      DATA.rest[k] = P.flat().map(x => x * 1e4);
+    }
+    for (const name of ["Ki", "Dha", "Dhin", "Ghe"]){
+      const e = DATA.drums[1], P = joints(name, 1, DATA.pre), tips = HIT[name][1].map(j => [j, mul(e.n, TOUCH - height(P[j], e))]);
+      for (const c of name === "Ki" ? ["Ki", "Ki1", "Ki2"] : [name]) edit(1, c, Q => { for (const [j, v] of tips) Q[j] = add(Q[j], v); return Q; });
+    }
+  }
   // In a Ke all the fingers lie out flat, the pointer a little apart so that none hides another.
   const isKe = bol => !!bol && !!BOLS[bol] && /^Ki/.test(BOLS[bol][1] || "");
+  const isTi = bol => !!bol && !!BOLS[bol] && BOLS[bol][0] === "Ti"; // three fingers, flat
   for (const name of ["Ki", "Ki1", "Ki2"]) DATA.clips[name][1] = DATA.clips[name][1].map(v => {
     const P = points(v);
     const n = DATA.drums[1].n, across = unit(sub(P[17], P[5]));
@@ -646,7 +696,7 @@
   }
   function bayan({ prev, next, since, until, beat, vary = .5 }){
     const name = bol => bol && BOLS[bol] && BOLS[bol][1], a = name(prev), b = name(next), rest = points(DATA.rest[1]);
-    const rings = c => c && !/^Ki/.test(c), clear = rings(a) ? ease(since / .11) : 0;
+    const rings = c => c && !/^Ki/.test(c), clear = rings(a) ? .4 * ease(since / .11) : 0;
     const A = a ? BAYAN.land[a] : rest;
     if (!next) return raisedPalm(A, 0, 0, clear);
     const B = b ? BAYAN.land[b] : rest, time = Math.min(b ? .34 : .6, .86 * beat), x = clamp(until / time, 0, 1);
@@ -681,11 +731,16 @@
       let move = wait * (i ? .0017 : .0009) * Math.sin(TAU * since / 3.1 - .55 * i);
       if (!struck && hits.length) move -= (k ? .0022 : .0042) * (i ? 1 : .5) * room * swing(since - late, .2, .065);
       const high = height(P[t], d);
-      let tip = add(out[t], mul(n, Math.max(move, Math.min(0, .006 - high)))); // never through the skin
+      if (i){
+        const off = sub(P[t], d.c), out2 = Math.hypot(...sub(off, mul(n, dot(off, n)))), over = 1 - ease((out2 / d.r - .95) / .1); // over the head?
+        move = move * ease((high - TOUCH) / .006);
+        move += over * Math.max(0, TOUCH - high - move); // never through the skin
+      } else move = Math.max(move, Math.min(0, .006 - high));
+      let tip = add(out[t], mul(n, move));
       const base = out[f], line = unit(sub(tip, base)), mid = sub(mul(add(out[f + 1], out[f + 2]), .5), base);
       const bulge = add(sub(mid, mul(line, dot(mid, line))), i ? mul(unit(add(mul(backOf(P), BACK[k]), unit(sub(P[f], P[0])))), k ? .03 : .014) : palmAxes(P).reduce((s, v, j) => add(s, mul(v, THUMBS[k][j] * .02)), [0, 0, 0]));
       const J = curled(base, tip, LENGTHS[k][i], bulge, !k && i === 1 ? 1.25 : 1.7), out1 = next ? ease(since / beat) : 0;
-      const flat = k && i ? (isKe(prev) ? 1 - out1 : 0) + (isKe(next) ? out1 : 0) : 0;
+      const lies = k ? i && isKe : i > 1 && isTi, flat = lies ? (lies(prev) ? 1 - out1 : 0) + (lies(next) ? out1 : 0) : 0;
       if (flat) straight(base, tip, LENGTHS[k][i], n).forEach((p, m) => { J[m] = mix([J[m]], [p], flat)[0]; });
       // The right pointer plays with only a slight curve.
       if (!k && i === 1) for (const m of [0, 1]) J[m] = mix([J[m]], [add(base, mul(sub(J[2], base), m ? .767 : .478))], .6)[0];
