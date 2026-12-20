@@ -223,6 +223,8 @@
         bol.textContent = taal.bols[beatIdx] || "";
         wrap.appendChild(dot);
         wrap.appendChild(bol);
+        const beat = beatIdx;
+        wrap.addEventListener("click", ()=> playBeat(null, beat, wrap));
         group.appendChild(wrap);
         beatCircleEls.push(wrap);
         beatIdx++;
@@ -586,7 +588,8 @@
   }
 
   // ---------- Scheduler ----------
-  function secondsPerBeat(){ return 60.0 / bpm; }
+  let handRate = 1; // slow motion: 1/2 or 1/4, chosen under the hands
+  function secondsPerBeat(){ return 60.0 / bpm / handRate; }
 
   // "Play kayda bols": the strokes of each beat wait here until they are due,
   // so that Stop also stops the rest of the beat.
@@ -649,9 +652,9 @@
   }
 
   // How to play a bol of a phrase at this tempo.
-  function phraseRun({ phrase }){
+  function phraseRun({ phrase }, spb){
     if (!phrase) return {};
-    const { takes, hands, slowest } = PHRASES[phrase.name], gap = phrase.unit * secondsPerBeat(), hand = hands[phrase.i];
+    const { takes, hands, slowest } = PHRASES[phrase.name], gap = phrase.unit * spb, hand = hands[phrase.i];
     if (gap > slowest) return phrase.i > 1 ? {} : { run: { name: takes[0].name, i: phrase.i }, hand };
     const off = t => Math.abs(Math.log(gap / t.unit)), take = takes.reduce((best, t) => off(t) < off(best) ? t : best);
     return { run: { name: take.name, i: phrase.i }, hand };
@@ -671,8 +674,11 @@
   // theka is heard instead (or the word can't be read as bols).
   function kaydaBeatStrokes(k, time){
     if (!playKaydaBols || !k || k.rest) return null;
-    const strokes = strokesFor(kayda.sections[k.sec])[k.beat];
-    return strokes && markRuns(strokes.map(s => ({ ...s, ...phraseRun(s), ...pairStroke(k.sec, s), time: time + s.at * secondsPerBeat() })));
+    return beatStrokes(k.sec, k.beat, time, secondsPerBeat());
+  }
+  function beatStrokes(sec, beat, time, spb){
+    const strokes = strokesFor(kayda.sections[sec])[beat];
+    return strokes && markRuns(strokes.map(s => ({ ...s, ...phraseRun(s, spb), ...pairStroke(sec, s), time: time + s.at * spb })));
   }
 
   // Finds the evenly spaced phrases in RUNS; `run` is a bol's place in one.
@@ -781,6 +787,7 @@
     ensureAudio();
     if (isLoading) return;
     audioCtx.resume();
+    endStudy();
     isPlaying = true;
     currentBeatNumber = leadInStartBeat();
     beatQueue = [];
@@ -834,6 +841,7 @@
   }
 
   function stopPlayback(silent){
+    endStudy();
     isPlaying = false;
     syncWakeLock();
     if (timerID) clearTimeout(timerID);
@@ -859,35 +867,41 @@
   let hands = null, handsOn = false, handsBeat = null, handsLoading = null, handsPlayer = false, handsClose = localStorage.getItem("tablaHandsClose") !== "false";
 
   // Strokes of each hand (0 on the dayan, 1 on the bayan), in time order:
-  // { time, bol }. The theka gives both hands a move on every beat, so a hand
+  // { time, bol, rate }. The theka gives both hands a move on every beat, so a hand
   // it doesn't use goes back to rest; a kayda's strokes move only the hand
   // that plays them.
   let handMoves = [[], []];
+  function pushMoves(moves, { sounds, hand, theka }, time, rate){
+    for (const bol of sounds) for (const drum of theka ? ["dayan", "bayan"] : DRUM_OF[bol] || ["dayan"])
+      moves[drum === "dayan" ? 0 : 1].push({ time, bol: hand || bol, rate });
+  }
   function addHandMoves(moves, beatNumber, time, strokes){
-    if (!strokes){
-      const bol = TAALS[currentTaalKey].bols[beatNumber];
-      moves.forEach(m => m.push({ time, bol }));
-    } else {
-      strokes.forEach(s => s.sounds.forEach(bol => {
-        for (const drum of DRUM_OF[bol] || ["dayan"]) moves[drum === "dayan" ? 0 : 1].push({ time: s.time, bol: s.hand || bol });
-      }));
-    }
+    for (const s of strokes || [{ time, sounds: [TAALS[currentTaalKey].bols[beatNumber]], theka: true }]) pushMoves(moves, s, s.time, handRate);
     moves.forEach(m => { while (m.length > 1 && m[1].time <= audioCtx.currentTime) m.shift(); });
+  }
+
+  // What each hand is doing at `now`, as hand-view.js takes it: in seconds at full
+  // speed. `gap`: the time taken for a first stroke or a last one.
+  function handsAt(moves, now, gap){
+    return moves.map(m => {
+      const i = m.findIndex(s => s.time > now);
+      const next = i < 0 ? null : m[i], prev = i < 0 ? m[m.length - 1] : m[i - 1], rate = (prev || next || { rate: 1 }).rate;
+      const from = prev ? prev.time : (next ? next.time - gap / rate : now);
+      return { prev: prev && prev.bol, next: next && next.bol, since: Math.max(0, now - from) * rate,
+        until: next ? (next.time - now) * rate : 1, beat: next ? Math.max(.05, (next.time - from) * rate) : gap, rate };
+    });
   }
 
   const HANDS_AHEAD = 0.9; // seconds: a hand lifts up to 0.7 s before its stroke
   function drawHands(now){
     if (!hands || !handsOn) return;
     const moves = handMoves.map(m => [...m]);
-    peekKaydaBeats(Math.ceil(HANDS_AHEAD / secondsPerBeat()) + 1)
+    peekKaydaBeats(Math.ceil(HANDS_AHEAD * bpm / 60) + 1)
       .forEach(b => addHandMoves(moves, b.beatNumber, b.time, kaydaBeatStrokes(b.k, b.time)));
-    hands.draw(moves.map(m => {
-      const i = m.findIndex(s => s.time > now);
-      const next = i < 0 ? null : m[i], prev = i < 0 ? m[m.length - 1] : m[i - 1];
-      const from = prev ? prev.time : (next ? next.time - secondsPerBeat() : now);
-      return { prev: prev && prev.bol, next: next && next.bol, since: Math.max(0, now - from),
-        until: next ? next.time - now : 1, beat: next ? Math.max(.05, next.time - from) : secondsPerBeat() };
-    }));
+    hands.draw(handsAt(moves, now, 60 / bpm));
+    showCaption(now);
+  }
+  function showCaption(now){
     const note = handsCaption(now);
     if (handsNote.innerHTML !== note) handsNote.innerHTML = note;
   }
@@ -926,7 +940,7 @@
       const calm = ()=> setTimeout(()=>{ scheduleAhead = SCHEDULE_AHEAD; }, 4000);
       handsLoading = new Promise(resolve => setTimeout(resolve, 3 * LOOKAHEAD_MS)).then(()=> new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.44.0";
+        s.src = "hand-view.js?v=1.45.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
@@ -939,7 +953,7 @@
     handsOn = on;
     handsToggle.checked = on;
     handsBox.hidden = handsViewBtn.hidden = handsCloseBtn.hidden = !on;
-    if (!on) return;
+    if (!on){ setHandRate(1); endStudy(); return; }
     try {
       await loadHands();
       if (!hands){
@@ -973,6 +987,180 @@
     labelHandsClose();
     handsCloseBtn.blur();
   });
+  // ---------- Slow motion, one bol at a time, tap a bol ----------
+  // Slow motion stretches the time between bols and the hands' movements with
+  // it; the recordings themselves are never stretched.
+  const handsBar = document.getElementById("handsBar"), rateBtns = [...handsBar.querySelectorAll("[data-rate]")];
+  const dockUnit = document.querySelector(".dock-unit");
+  function setHandRate(rate){ // from the next beat
+    handRate = rate;
+    rateBtns.forEach(b => b.setAttribute("aria-pressed", +b.dataset.rate === rate));
+    const name = rateBtns.find(b => +b.dataset.rate === rate).textContent;
+    dockUnit.textContent = rate === 1 ? "BPM" : `\u00d7 ${name}`;
+    dockUnit.title = rate === 1 ? "" : `Slow motion: playing at ${name} of this tempo`;
+  }
+  rateBtns.forEach(b => b.addEventListener("click", ()=>{ setHandRate(+b.dataset.rate); b.blur(); }));
+
+  // With the metronome stopped, the hands can play one beat (tapped) or one bol
+  // (stepped to). `sec`: the kayda's section, null for the theka; `i`: the bol
+  // played last, among those that sound; `chain`: how many were stepped through
+  // in a row, so that the hands carry on from one to the next.
+  let study = null; // { sec, i, beat, chain, raf }
+  const STEP_LEAD = 0.3, STEP_HOLD = 0.05; // seconds: lift before a first stroke; a step stops just after landing
+  const STEP_GAP = [0.35, 0.8]; // between two steps, whatever the tempo
+
+  // Every stroke of the theka or a section, timed at full speed. `spb`: the
+  // seconds between beats that its recordings are chosen for.
+  function studyStrokes(sec, spb){
+    const beat = 60 / bpm;
+    if (sec === null) return TAALS[currentTaalKey].bols.map((bol, b) => ({ beat: b, time: b * beat, text: bol, sounds: [bol], theka: true }));
+    return kayda.sections[sec].beats.flatMap((_, b) =>
+      (beatStrokes(sec, b, b * spb, spb) || []).map(s => ({ ...s, beat: b, time: (b + s.at) * beat })));
+  }
+
+  function endStudy(){
+    if (!study) return;
+    cancelAnimationFrame(study.raf);
+    study = null;
+    dockHands();
+    kaydaStrokes = [];
+    bigBol.innerHTML = "&nbsp;";
+    beatCircleEls.forEach(el => el.classList.remove("current"));
+    if (kayda) kCells.forEach(c => c.classList.remove("current"));
+    restHands();
+  }
+
+  function markStudy(){
+    if (!study) return;
+    const { sec, beat } = study;
+    renderBeat(beat % beatTable.length);
+    if (kayda) kCells.forEach((c, i) => c.classList.toggle("current", sec !== null && sec === parseInt(kGridKey, 10) && i === beat));
+  }
+
+  // Plays `strokes` with the hands going through `moves`, from time `from` to
+  // `end`, and leaves the hands there. `shown`: the beat's bols, for the caption.
+  function playStudy(next, { strokes, moves, shown, from, end }){
+    if (study) cancelAnimationFrame(study.raf);
+    study = next;
+    ensureAudio();
+    audioCtx.resume();
+    const rate = handRate, start = audioCtx.currentTime + 0.03;
+    kaydaStrokes = strokes.map(s => ({ ...s, accent: "", time: start + (s.time - from) / rate }));
+    handsBeat = { beatNumber: next.beat % beatTable.length, strokes: next.sec === null ? null : shown };
+    markStudy();
+    (function play(){
+      if (study !== next) return;
+      const now = Math.min(end, from + Math.max(0, audioCtx.currentTime - start) * rate);
+      playKaydaStrokes(audioCtx.currentTime + SCHEDULE_AHEAD);
+      if (hands && handsOn){
+        const pose = handsAt(moves, now, 60 / bpm).map(m => ({ ...m, rate }));
+        hands.draw(pose);
+        if (now === end) hands.draw(pose); // once more without the blur of moving
+        showCaption(now);
+      }
+      if (now < end) next.raf = requestAnimationFrame(play);
+    })();
+  }
+
+  // The bols of one beat, at the tempo (and in slow motion if that is on).
+  function playBeat(sec, beat, el){
+    if (isPlaying) return;
+    const all = studyStrokes(sec, secondsPerBeat()), sounding = all.filter(s => s.sounds.length);
+    const first = sounding.find(s => s.beat === beat);
+    if (!first) return;
+    const shown = all.filter(s => s.beat === beat).map(s => ({ ...s, time: s.time - first.time }));
+    const strokes = shown.filter(s => s.sounds.length), moves = [[], []];
+    strokes.forEach(s => pushMoves(moves, s, s.time, 1));
+    keepHandsInView(el);
+    playStudy({ sec, beat, chain: 0, i: sounding.indexOf(first) + strokes.length - 1 },
+      { strokes, moves, shown, from: handsOn ? -STEP_LEAD : 0, end: strokes[strokes.length - 1].time + 0.6 });
+  }
+
+  // `by`: 1 for the next bol, -1 for the one before, 0 for the same again.
+  // While the metronome plays, it stops and goes on from the bol it was at.
+  function stepBol(by){
+    let sec = study ? study.sec : kayda && playKaydaBols && kGridKey ? parseInt(kGridKey, 10) : null, at = study ? study.i : null;
+    if (isPlaying){
+      const { strokes, k, beatNumber } = handsBeat || { beatNumber: 0 };
+      const done = strokes && strokes.filter(s => s.sounds.length && s.time <= audioCtx.currentTime).pop();
+      stopPlayback(false);
+      sec = strokes ? k.sec : null;
+      at = studyStrokes(sec, 100).filter(s => s.sounds.length)
+        .findIndex(s => strokes ? s.beat === k.beat && (!done || Math.abs(s.at - done.at) < 0.001) : s.beat === beatNumber);
+      if (at < 0) at = null;
+    }
+    const all = studyStrokes(sec, 100), bols = all.filter(s => s.sounds.length), n = bols.length; // 100: never a whole recorded phrase
+    if (!n) return;
+    const i = at === null ? (by < 0 ? n - 1 : 0) : (at + by + n) % n, bol = bols[i];
+    const chain = by > 0 && study && study.chain ? study.chain + 1 : 1;
+    const length = (sec === null ? TAALS[currentTaalKey].bols : kayda.sections[sec].beats).length * 60 / bpm;
+    const gap = j => { // from bol j to the one after it
+      const a = ((j % n) + n) % n, g = a + 1 < n ? bols[a + 1].time - bols[a].time : length - bols[a].time + bols[0].time;
+      return Math.max(STEP_GAP[0], Math.min(STEP_GAP[1], g));
+    };
+    const moves = [[], []], back = Math.min(16, chain - 1);
+    let time = 0;
+    for (let j = 1; j <= back; j++) time -= gap(i - j);
+    for (let j = -back; j <= 16; j++){
+      pushMoves(moves, bols[(((i + j) % n) + n) % n], time, 1);
+      time += gap(i + j);
+    }
+    // A pause in the beat counts with the bol after it.
+    const inBeat = all.filter(s => s.beat === bol.beat);
+    const shown = inBeat.map((s, j) => {
+      const next = inBeat.slice(j).find(x => x.sounds.length), k = next ? bols.indexOf(next) : n;
+      return { ...s, time: k < i ? -9 : k === i ? 0 : 9 };
+    });
+    playStudy({ sec, i, beat: bol.beat, chain }, { strokes: [{ ...bol, time: 0 }], moves, shown,
+      from: chain > 1 ? STEP_HOLD - gap(i - 1) : -STEP_LEAD, end: STEP_HOLD });
+  }
+  for (const [id, by] of [["handsBack", -1], ["handsAgain", 0], ["handsNext", 1]]){
+    const btn = document.getElementById(id);
+    btn.addEventListener("click", ()=>{ if (by === 0 && study && !study.chain) playBeat(study.sec, study.beat); else stepBol(by); btn.blur(); });
+  }
+  document.addEventListener("keydown", e => {
+    if (!handsOn || e.target !== document.body || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    stepBol(e.key === "ArrowLeft" ? -1 : 1);
+  });
+
+  // Shows the hands with the bol just tapped: scrolls if both fit on the screen,
+  // otherwise floats the hands over the page, clear of the bol.
+  const handsInner = document.getElementById("handsInner");
+  const handsFloat = () => handsInner.parentNode !== handsBox;
+  function floatHands(el){
+    if (!handsFloat()){
+      handsBox.style.height = handsBox.offsetHeight + "px"; // the page stays as it was
+      document.body.append(handsInner); // "fixed" wouldn't be, inside the page's container
+      handsInner.classList.add("floating");
+      handsInner.classList.remove("low");
+    }
+    const a = handsInner.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (a.top < b.bottom + 4 && a.bottom > b.top - 4) handsInner.classList.toggle("low");
+  }
+  function dockHands(){
+    if (!handsFloat()) return;
+    handsInner.classList.remove("floating", "low");
+    handsBox.append(handsInner);
+    handsBox.style.height = "";
+  }
+  document.getElementById("handsUnfloat").addEventListener("click", ()=> endStudy());
+  window.addEventListener("scroll", ()=>{
+    if (!handsFloat()) return;
+    const a = handsBox.getBoundingClientRect();
+    if (a.top > -40 && a.bottom < dock.getBoundingClientRect().top + 40) dockHands();
+  }, { passive: true });
+  function keepHandsInView(el){
+    if (!handsOn || !el) return;
+    const a = handsBox.getBoundingClientRect(), b = el.getBoundingClientRect(), floor = dock.getBoundingClientRect().top - 8;
+    const top = Math.min(a.top, b.top) - 8, bottom = Math.max(a.bottom, b.bottom);
+    if (top >= 0 && bottom <= floor) return;
+    if (bottom - top > floor) return floatHands(el);
+    dockHands();
+    window.scrollBy({ top: top < 0 ? top : bottom - floor, behavior: "smooth" });
+  }
+
   if (localStorage.getItem("tablaShowHands") === "true") showHands(true);
 
   function togglePlayback(){
@@ -1463,13 +1651,14 @@
       // How "Play kayda bols" reads this beat.
       cell.title = strokes[i] ? strokes[i].map(s => s.text).filter(Boolean).join(" · ") : "Not read as bols";
       cell.innerHTML = (mark ? `<span class="mark">${mark}</span>` : "") + bolHtml(group);
+      cell.addEventListener("click", ()=>{ playBeat(sec, i, cell); cell.blur(); });
       if (strokes[i] && strokes[i].some(s => s.pair && s.pair.beat === i)){
         cell.classList.add("has-pair");
         cell.tabIndex = 0;
         cell.setAttribute("role", "button");
         const show = ()=> showPairTip(cell, sec, i, strokes[i].find(s => s.pair && s.pair.beat === i).sounds[0]);
-        cell.addEventListener("click", ()=>{ togglePair(sec, i); show(); });
-        cell.addEventListener("keydown", e => { if (e.key === "Enter"){ togglePair(sec, i); show(); } });
+        cell.addEventListener("click", show);
+        cell.addEventListener("keydown", e => { if (e.key === "Enter"){ playBeat(sec, i, cell); show(); } });
         cell.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") waitPairTip(show, 350); });
         cell.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") waitPairTip(hidePairTip, 250); });
       }
@@ -1488,11 +1677,11 @@
       if (!cell.classList.contains("has-pair")) return;
       const on = isPaired(sec, i);
       cell.classList.toggle("paired", on);
-      cell.setAttribute("aria-pressed", on);
       cell.removeAttribute("title"); // the two ways are shown instead
-      cell.setAttribute("aria-description", on ? "Paired: pointer finger, then the others. Press to play this one the usual way." : "Press to play this pair with the pointer finger, then the others.");
+      cell.setAttribute("aria-description", (on ? "Paired: pointer finger, then the others." : "Played the usual way.") + " Press to choose between the two.");
     });
     markPairTip();
+    markStudy();
   }
 
   // The two ways to play a pair, side by side, next to the beat pointed at (or
@@ -1561,7 +1750,9 @@
     })();
   }
   pairWays.forEach((way, i) => way.addEventListener("click", ()=>{
-    if (pairAt && isPaired(pairAt.sec, pairAt.beat) !== !!i) togglePair(pairAt.sec, pairAt.beat);
+    if (!pairAt) return;
+    if (isPaired(pairAt.sec, pairAt.beat) !== !!i) togglePair(pairAt.sec, pairAt.beat);
+    playBeat(pairAt.sec, pairAt.beat, pairAt.cell);
   }));
   pairTip.addEventListener("pointerenter", ()=> clearTimeout(pairWait));
   pairTip.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") waitPairTip(hidePairTip, 250); });
@@ -1678,6 +1869,7 @@
 
   function renderKaydaIdle(){
     if (!kayda) return;
+    endStudy();
     kGridKey = "";
     const step = kPlan[kPos.step] || kPlan[0];
     if (step) buildKaydaGrid(step.sec);
@@ -1706,6 +1898,7 @@
   }
 
   function showKaydaView(view){
+    endStudy();
     kEls.empty.hidden = view !== "empty";
     kEls.loaded.hidden = view !== "loaded";
     kEls.editor.hidden = view !== "editor";

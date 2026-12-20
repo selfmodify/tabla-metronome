@@ -1511,7 +1511,7 @@ void main(){
       const items = [];
       const lits = [0, 1].map(k => [4, 8, 12, 16, 20].map(tip => glow(moves[k], k, tip)));
             // As much of the last moments as a camera would catch, in steps too small to tell apart.
-      const SHUTTER = .009, ago = t => [0, 1].map(k => living(k, { ...moves[k], since: Math.max(0, moves[k].since - t), until: moves[k].until + Math.min(t, moves[k].since) }));
+      const SHUTTER = .009 * (moves[0].rate || 1), ago = t => [0, 1].map(k => living(k, { ...moves[k], since: Math.max(0, moves[k].since - t), until: moves[k].until + Math.min(t, moves[k].since) }));
       const start = moves === before ? hands : ago(SHUTTER), path2 = Math.max(...hands.flatMap((P, k) => P.map((p, j) => { const a = pr(p), b = pr(start[k][j]); return Math.hypot(a[0] - b[0], a[1] - b[1]); })));
       const count = clamp(Math.ceil(path2 / 3), 1, BLUR), moments = Array.from({ length: count }, (_, i) => i ? ago(SHUTTER * i / (count - 1 || 1)) : hands);
       g.globalAlpha = opacity;
