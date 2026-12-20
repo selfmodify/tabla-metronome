@@ -576,6 +576,8 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
 /* "No kayda" chosen: only the dropdown and the add buttons remain. */
 .kayda-none-hint{ display:none; margin:12px 0 0; }
 #kaydaLoaded.is-none .kayda-none-hint{ display:block; }
+/* Examples are read-only: nothing to remove. */
+#kaydaLoaded.is-example #kaydaClose{ display:none; }
 #kaydaLoaded.is-none :is(.kayda-meta, .kayda-nav, .kayda-status, .kayda-grid, #kaydaEdit, #kaydaClose){ display:none; }
 .kayda-option select{ background:var(--bg2); color:var(--text); border:1px solid var(--panel-border); border-radius:6px; padding:3px 4px; font:inherit; cursor:pointer; }
 .kayda-option input{ width:16px; height:16px; cursor:pointer; accent-color:var(--gold); }

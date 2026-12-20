@@ -2028,22 +2028,33 @@
   // library.current is an item's id, or NO_KAYDA when the player has put the
   // kaydas away for now (they stay saved).
   const NO_KAYDA = "none";
-  function currentItem(){ return library.items.find(it => it.id === library.current) || null; }
+  // The example kaydas (examples.js) are listed after the saved ones. They are
+  // read-only: editing one saves a copy among your own.
+  const exampleItems = (window.KAYDA_EXAMPLES || []).map(e => ({
+    id: "ex:" + e.id,
+    example: true,
+    kayda: { title: e.title, taalKey: e.taalKey, tempo: e.tempo, sections: KP.fromText(e.text) }
+  }));
+  const findItem = id => library.items.find(it => it.id === id) || exampleItems.find(it => it.id === id) || null;
+  function currentItem(){ return findItem(library.current); }
 
   function renderPicker(){
     const taalName = k => (k.taalKey && TAALS[k.taalKey] ? TAALS[k.taalKey].name : "");
-    kEls.picker.innerHTML = `<option value="${NO_KAYDA}">— No kayda —</option>` + library.items.map(it => {
+    const option = it => {
       const t = taalName(it.kayda);
       const title = it.kayda.title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       return `<option value="${it.id}">${title}${t ? " — " + t : ""}</option>`;
-    }).join("");
+    };
+    const saved = library.items.map(option).join("");
+    kEls.picker.innerHTML = `<option value="${NO_KAYDA}">— No kayda —</option>` +
+      (saved && exampleItems.length ? `<optgroup label="Your kaydas">${saved}</optgroup>` : saved) +
+      (exampleItems.length ? `<optgroup label="Examples">${exampleItems.map(option).join("")}</optgroup>` : "");
     kEls.picker.value = currentItem() ? library.current : NO_KAYDA;
-    kEls.picker.title = library.items.length > 1
-      ? `${library.items.length} saved kaydas — choose one to practise` : "Your saved kayda";
+    kEls.picker.title = "Choose one of your saved kaydas or an example, or No kayda";
   }
 
   function selectKayda(id, setTempo){
-    const item = library.items.find(it => it.id === id);
+    const item = findItem(id);
     if (!item) return;
     library.current = id;
     saveLibrary();
@@ -2059,7 +2070,7 @@
 
   function removeCurrentKayda(){
     const item = currentItem();
-    if (!item) return;
+    if (!item || item.example) return;
     if (!window.confirm(`Remove "${item.kayda.title}" from your saved kaydas?`)) return;
     const idx = library.items.indexOf(item);
     library.items.splice(idx, 1);
@@ -2125,6 +2136,9 @@
     thekaBetweenCb.closest("label").hidden = !tukras;
     timesSel.closest("label").hidden = tukras || !k.sections.some(s => s.type === "variation");
     pairsCb.closest("label").hidden = !k.sections.some(s => strokesFor(s).some(strokes => strokes && strokes.some(b => b.pair)));
+    const item = currentItem(), isExample = !!item && !!item.example;
+    if (isExample) kEls.sub.textContent += " · Example: check the bols with your teacher";
+    kEls.loaded.classList.toggle("is-example", isExample);
     kEls.loaded.classList.remove("is-none");
     document.body.classList.add("kayda-active"); // compact beat cycle
     showKaydaView("loaded");
@@ -2222,13 +2236,13 @@
     } else {
       // Editing saves over the kayda being edited.
       const item = currentItem();
-      if (item){
+      if (item && !item.example){
         // A tapped pair stays tapped if its beat is still there.
         const beatAt = (kayda, key) => { const [s, b] = key.split(":"); return ((kayda.sections[s] || {}).beats || [])[b]; };
         if (item.pairs) item.pairs.except = item.pairs.except.filter(key => beatAt(k, key) && beatAt(k, key) === beatAt(item.kayda, key));
         item.kayda = k;
       }
-      else library.current = addToLibrary(k).id;
+      else library.current = addToLibrary(k).id; // an edited example becomes your own copy
       saveLibrary();
       applyKayda(k, false);
     }
@@ -2244,6 +2258,9 @@
   };
   kEls.typeIn.addEventListener("click", startTypeIn);
   kEls.typeInAdd.addEventListener("click", startTypeIn);
+  const tryExample = document.getElementById("kaydaTryExample");
+  tryExample.closest("p").hidden = !exampleItems.length;
+  tryExample.addEventListener("click", ()=>{ setKaydaMsg(""); tryExample.blur(); selectKayda(exampleItems[0].id, true); });
   kEls.close.addEventListener("click", removeCurrentKayda);
   kEls.picker.addEventListener("change", ()=>{
     setKaydaMsg("");
@@ -2287,7 +2304,7 @@
 
   function restoreKayda(){
     loadLibrary();
-    if (library.current === NO_KAYDA && library.items.length){ selectNoKayda(); return; }
+    if (library.current === NO_KAYDA && (library.items.length || exampleItems.length)){ selectNoKayda(); return; }
     const item = currentItem() || library.items[0];
     if (item){
       library.current = item.id;
