@@ -1,4 +1,5 @@
 node_modules/
+.vscode/
 
 # Kayda PDFs are personal study material: keep them off the public repo.
 kaydas/
