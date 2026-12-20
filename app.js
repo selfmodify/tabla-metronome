@@ -901,35 +901,46 @@
     hands.draw(handsAt(moves, now, 60 / bpm));
     showCaption(now);
   }
+  // Under the hands: the beat being played with its bol lit, then the next beats.
+  const handsNext = document.getElementById("handsStrip"), STRIP_HINT = handsNext.innerHTML, STRIP_BEATS = 3;
+  let stripShown = STRIP_HINT;
+  function showStrip(html, single){
+    if (html === stripShown) return;
+    stripShown = handsNext.innerHTML = html;
+    handsNext.classList.toggle("single", !!single);
+  }
   function showCaption(now){
-    const note = handsCaption(now);
-    if (handsNote.innerHTML !== note) handsNote.innerHTML = note;
+    const thekaBol = b => TAALS[currentTaalKey].bols[b.beatNumber];
+    const bols = b => b.strokes ? b.strokes.filter(s => s.text) : [{ text: thekaBol(b), time: -Infinity }];
+    const beats = [handsBeat, ...beatsAhead(now)].map(b => b ? bols(b) : []);
+    const at = beats[0].filter(s => s.time <= now).length - 1;
+    showStrip(beats.map((list, n) => `<span${list.length > 5 ? ' class="many"' : ""}>` + list.map((s, i) => {
+      const text = s.text[0].toUpperCase() + s.text.slice(1);
+      return n === 0 && i === at ? `<b>${text}</b>` : text;
+    }).join(" ") + "</span>").join(""), beats.every(list => list.length < 2));
+    const played = !handsBeat ? [] : handsBeat.strokes ? handsBeat.strokes.flatMap(s => s.sounds) : [thekaBol(handsBeat)];
+    const missing = [...new Set(played)].filter(b => !hands.knows(b));
+    const note = missing.length ? `${missing.join(", ")} not recorded yet, so the hand rests` : "";
+    if (handsNote.textContent !== note) handsNote.textContent = note;
   }
 
-  // The bol being played; for a kayda, the beat's bols with that one marked.
-  function handsCaption(now){
-    if (!handsBeat) return "";
-    const unknown = bols => {
-      const missing = bols.filter(b => !hands.knows(b));
-      return missing.length ? ` · ${missing.join(", ")} not recorded yet, so the hand rests` : "";
-    };
-    const strokes = handsBeat.strokes;
-    if (!strokes){
-      const bol = TAALS[currentTaalKey].bols[handsBeat.beatNumber];
-      return `<b>${bol}</b>${unknown([bol])}`;
+  // The beats after the one on screen, up to STRIP_BEATS: { beatNumber, strokes }.
+  function beatsAhead(now){
+    if (study){
+      const { sec, beat } = study, n = sec === null ? beatTable.length : kayda.sections[sec].beats.length;
+      return Array.from({ length: STRIP_BEATS }, (_, i) => (beat + 1 + i) % n)
+        .map(b => ({ beatNumber: b % beatTable.length, strokes: sec === null ? null : beatStrokes(sec, b, 0, 100) }));
     }
-    const named = strokes.filter(s => s.text);
-    const at = named.filter(s => s.time <= now).length - 1;
-    return named.map((s, i) => {
-      const text = s.text[0].toUpperCase() + s.text.slice(1);
-      return i === at ? `<b>${text}</b>` : text;
-    }).join(" ") + unknown([...new Set(strokes.flatMap(s => s.sounds))]);
+    const queued = beatQueue.filter(b => b.time > now);
+    const later = peekKaydaBeats(Math.max(0, STRIP_BEATS - queued.length)).map(b => ({ beatNumber: b.beatNumber, strokes: kaydaBeatStrokes(b.k, b.time) }));
+    return [...queued, ...later, null, null, null].slice(0, STRIP_BEATS);
   }
 
   function restHands(){
     handsBeat = null;
     handMoves = [[], []];
     handsNote.textContent = "";
+    showStrip(STRIP_HINT);
     if (hands && handsOn) hands.rest();
   }
 
@@ -1038,7 +1049,7 @@
   }
 
   // Plays `strokes` with the hands going through `moves`, from time `from` to
-  // `end`, and leaves the hands there. `shown`: the beat's bols, for the caption.
+  // `end`, and leaves the hands there. `shown`: the beat's bols, for the strip.
   function playStudy(next, { strokes, moves, shown, from, end }){
     if (study) cancelAnimationFrame(study.raf);
     study = next;
