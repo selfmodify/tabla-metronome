@@ -147,11 +147,11 @@
   applyPalette(localStorage.getItem('tablaColourTheme') || "rosewood");
 
   // ---------- Page size ----------
-  // Enlarge the whole page (+10%, +25%, +50%, +100%) so it can be read from
-  // the drum, a few feet from the screen. Zooming the root element reflows
+  // Enlarge the whole page so it can be read from the drum, a few feet from
+  // the screen, or shrink it to fit more in. Zooming the root element reflows
   // the layout like browser zoom, so nothing overflows on narrow screens.
-  const ZOOM_LEVELS = [100, 110, 125, 150, 200];
-  const zoomToggle = document.getElementById("zoomToggle");
+  const ZOOM_LEVELS = [75, 90, 100, 110, 125, 150, 175, 200];
+  const zoomOut = document.getElementById("zoomOut"), zoomReset = document.getElementById("zoomReset"), zoomIn = document.getElementById("zoomIn");
   let zoomLevel = parseInt(localStorage.getItem('tablaZoom'), 10);
   if (!ZOOM_LEVELS.includes(zoomLevel)) zoomLevel = 100;
 
@@ -159,14 +159,15 @@
     zoomLevel = level;
     localStorage.setItem('tablaZoom', level);
     document.documentElement.style.zoom = level === 100 ? "" : String(level / 100);
-    zoomToggle.textContent = `${level}%`;
-    const next = ZOOM_LEVELS[(ZOOM_LEVELS.indexOf(level) + 1) % ZOOM_LEVELS.length];
-    zoomToggle.title = `Page size ${level}% — click for ${next}%`;
+    zoomReset.textContent = `${level}%`;
+    zoomReset.title = level === 100 ? "Page size" : "Back to 100%";
+    zoomOut.disabled = level === ZOOM_LEVELS[0];
+    zoomIn.disabled = level === ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
   }
 
-  zoomToggle.addEventListener('click', ()=> {
-    applyZoom(ZOOM_LEVELS[(ZOOM_LEVELS.indexOf(zoomLevel) + 1) % ZOOM_LEVELS.length]);
-  });
+  const stepZoom = by => applyZoom(ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoomLevel) + by] || zoomLevel);
+  for (const [btn, act] of [[zoomOut, ()=> stepZoom(-1)], [zoomReset, ()=> applyZoom(100)], [zoomIn, ()=> stepZoom(1)]])
+    btn.addEventListener('click', ()=>{ act(); btn.blur(); }); // so Space starts and stops
   applyZoom(zoomLevel);
 
   // ---------- Build taal selector ----------
@@ -1173,7 +1174,7 @@
     for (let c = 1; c < rowLen; c++) if (beatTable[c % cycleLen()].isVibhagStart) bars++;
     const cell = (width - (rowLen - 1) * colGap - bars * (barGap + colGap)) / rowLen;
     const { font, pad } = widestCache;
-    const size = Math.min(17, font * (cell - pad - 2) / (widest - pad));
+    const size = Math.min(15, font * (cell - pad - 2) / (widest - pad));
     if (size > font) kEls.grid.style.setProperty("--bol-size", `${size.toFixed(1)}px`);
   }
 
