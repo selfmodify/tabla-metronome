@@ -439,10 +439,10 @@
   // ---------- How a hand can move ----------
   // A finger from its knuckle to its tip: both joints curl together, the last
   // one less, as far as the distance asks, towards the side away from `bulge`.
-  function curled(knuckle, tip, L, bulge){
+  function curled(knuckle, tip, L, bulge, last = 1.7){
     const reach = sub(tip, knuckle), span = Math.hypot(...reach) || 1e-6, full = L[0] + L[1] + L[2], easy = .92 * full,
       bent = span < easy ? span : full - (full - easy) * Math.exp((easy - span) / (full - easy)); // a finger never straightens with a snap
-    const curl = a => [[0, 0], [L[0], 0], [L[0] + L[1] * Math.cos(a), L[1] * Math.sin(a)], [L[0] + L[1] * Math.cos(a) + L[2] * Math.cos(1.7 * a), L[1] * Math.sin(a) + L[2] * Math.sin(1.7 * a)]];
+    const curl = a => [[0, 0], [L[0], 0], [L[0] + L[1] * Math.cos(a), L[1] * Math.sin(a)], [L[0] + L[1] * Math.cos(a) + L[2] * Math.cos(last * a), L[1] * Math.sin(a) + L[2] * Math.sin(last * a)]];
     let low = 0, high = 1.9;
     for (let n = 0; n < 24; n++){ const a = (low + high) / 2; if (Math.hypot(...curl(a)[3]) > bent) low = a; else high = a; }
     const C = curl(low), end = Math.hypot(...C[3]), along = mul(reach, 1 / span), stretch = clamp(span / end, 1, 1.08);
@@ -456,7 +456,7 @@
   // and the palm short. Each finger and its part of the palm are shared out as in
   // a real hand, as long together as recorded; the fingertips stay where they were.
   for (const k of [0, 1]){
-    const SHARE = { 5: .415, 9: .46, 13: .452, 17: .378 }; // the finger's share of the way from wrist to fingertip
+    const SHARE = { 5: .42, 9: .46, 13: .466, 17: .42 }; // the finger's share of the way from wrist to fingertip
     const lists = [...new Set([...Object.values(DATA.clips).map(c => c[k]), ...Object.values(FLOW).flatMap(f => (f[k] || []).map(t => t.v)), [DATA.rest[k]]].filter(Boolean))];
     const all = lists.flat().map(points), median = f => { const L = all.map(f).sort((a, b) => a - b); return L[L.length >> 1]; };
     const long = (P, a, b) => Math.hypot(...sub(P[b], P[a])), plan = {};
@@ -466,11 +466,30 @@
     }
     const put = v => {
       const P = points(v), out = points(v), back = mul(backOf(P), BACK[k] * .014);
+      const ahead = f => add(P[f], mul(unit(add(unit(sub(P[f], P[0])), mul(unit(sub(P[f + 3], P[f])), .6))), plan[f].move));
+      // The right hand sits in line with where its pointer lands, not turning at the
+      // knuckle, and far enough back for the pointer to reach out nearly straight.
+      let shift = [0, 0, 0];
+      if (k === 0){
+        const n = DATA.drums[0].n, level = v => sub(v, mul(n, dot(v, n))), way = unit(level(sub(ahead(5), P[0]))), side = level(sub(P[5], P[17]));
+        const out5 = unit(sub(side, mul(way, dot(side, way)))), aside = dot(sub(P[8], ahead(5)), out5), gentle = .002;
+        const over = mul(out5, .012 * Math.tanh(.85 * gentle * Math.log(1 + Math.exp(aside / gentle)) / .012));
+        const reach = sub(add(ahead(5), over), P[8]), span = Math.hypot(...reach), short = .985 * plan[5].L.reduce((a, b) => a + b) - span, soft = .002;
+        shift = add(over, mul(reach, .016 * Math.tanh(soft * Math.log(1 + Math.exp(Math.min(50, short / soft))) / .016) / span));
+        for (const j of [0, 1, 2, 3, 4]) out[j] = add(P[j], shift);
+      }
       for (const key in plan){
-        const f = +key, { L, move } = plan[f], tip = P[f + 3], line = unit(sub(tip, P[f])), mid = sub(mul(add(P[f + 1], P[f + 2]), .5), P[f]);
-        out[f] = add(P[f], mul(unit(add(unit(sub(P[f], P[0])), mul(line, .6))), move));
+        const f = +key, { L } = plan[f], tip = P[f + 3], line = unit(sub(tip, P[f])), mid = sub(mul(add(P[f + 1], P[f + 2]), .5), P[f]);
+        out[f] = add(ahead(f), shift);
         const J = curled(out[f], tip, L, add(sub(mid, mul(line, dot(mid, line))), back));
         J.forEach((p, m) => { out[f + 1 + m] = add(p, mul(sub(tip, J[2]), (m + 1) / 3)); });
+      }
+      if (k === 0){ // the wrist rises to share the bend, so that the knuckle doesn't take it all
+        const a = Math.acos(clamp(dot(unit(sub(out[5], out[0])), unit(sub(P[8], out[5]))), -1, 1)), soft = .06, most = .45;
+        const turn = most * Math.tanh(soft * Math.log(1 + Math.exp((a - .26) / soft)) / most), axis = unit(sub(out[17], out[5])), at = out[9];
+        const spin = (v, s) => add(add(mul(v, Math.cos(turn)), mul(cross(axis, v), s * Math.sin(turn))), mul(axis, dot(axis, v) * (1 - Math.cos(turn))));
+        const s = Math.sign(dot(cross(axis, sub(out[0], at)), back));
+        for (const j of [0, 1, 2, 3, 4]) out[j] = add(at, spin(sub(out[j], at), s));
       }
       return out.flat().map(x => x * 1e4);
     };
@@ -665,9 +684,11 @@
       let tip = add(out[t], mul(n, Math.max(move, Math.min(0, .006 - high)))); // never through the skin
       const base = out[f], line = unit(sub(tip, base)), mid = sub(mul(add(out[f + 1], out[f + 2]), .5), base);
       const bulge = add(sub(mid, mul(line, dot(mid, line))), i ? mul(unit(add(mul(backOf(P), BACK[k]), unit(sub(P[f], P[0])))), k ? .03 : .014) : palmAxes(P).reduce((s, v, j) => add(s, mul(v, THUMBS[k][j] * .02)), [0, 0, 0]));
-      const J = curled(base, tip, LENGTHS[k][i], bulge), out1 = next ? ease(since / beat) : 0;
+      const J = curled(base, tip, LENGTHS[k][i], bulge, !k && i === 1 ? 1.25 : 1.7), out1 = next ? ease(since / beat) : 0;
       const flat = k && i ? (isKe(prev) ? 1 - out1 : 0) + (isKe(next) ? out1 : 0) : 0;
       if (flat) straight(base, tip, LENGTHS[k][i], n).forEach((p, m) => { J[m] = mix([J[m]], [p], flat)[0]; });
+      // The right pointer plays with only a slight curve.
+      if (!k && i === 1) for (const m of [0, 1]) J[m] = mix([J[m]], [add(base, mul(sub(J[2], base), m ? .767 : .478))], .6)[0];
       // A finger held out of reach of its own length keeps its place on the drum.
       J.forEach((p, m) => { out[f + 1 + m] = add(p, mul(sub(tip, J[2]), (m + 1) / 3 * (1 - flat))); });
       if (struck){ // pressed flat: the last joint gives way towards the drum
