@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tabla Taal Metronome</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23e0a836'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='60' font-weight='bold' text-anchor='middle' dominant-baseline='central' fill='%231b1512'%3EX%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=2.13.0">
+<link rel="stylesheet" href="style.css?v=2.17.0">
 </head>
 <body>
 <div class="page">
@@ -66,6 +66,7 @@
       <canvas id="handsCanvas" role="img" aria-label="3D hands playing the tabla" title="Drag to turn"></canvas>
       <div class="hands-note" id="handsNote"></div>
       <button type="button" class="step-btn hands-unfloat" id="handsUnfloat" title="Put the hands back" aria-label="Put the hands back">&times;</button>
+      <div class="hands-foot">
       <div class="hands-next" aria-hidden="true"><div class="hands-strip" id="handsStrip"><i>Press Start, or tap a bol to see it played</i></div></div>
       <div class="hands-bar" id="handsBar">
         <div class="hands-group" role="group" aria-label="One bol at a time">
@@ -79,6 +80,7 @@
           <button type="button" class="step-btn" data-rate="0.5" aria-pressed="false" title="Slow motion: half the tempo">&frac12;</button>
           <button type="button" class="step-btn" data-rate="0.25" aria-pressed="false" title="Slow motion: a quarter of the tempo">&frac14;</button>
         </div>
+      </div>
       </div>
     </div></div>
     <div class="now-playing">
@@ -118,6 +120,11 @@
         <div class="kayda-options">
           <label class="kayda-option" title="Hear the kayda itself instead of the theka. With the click or manjira sound, both play."><input type="checkbox" id="kaydaPlayBols"> Play kayda bols</label>
           <label class="kayda-option"><input type="checkbox" id="kaydaThemeBetween" checked> Theme between variations</label>
+          <label class="kayda-option" title="How many times to play each variation before going on to the next">Play each variation
+            <select id="kaydaTimes">
+              <option value="1">once</option><option value="2">2 times</option><option value="3">3 times</option><option value="4">4 times</option>
+              <option value="5">5 times</option><option value="6">6 times</option><option value="8">8 times</option>
+            </select></label>
           <label class="kayda-option" title="When two Ghes or two Kes come together, play the first with the pointer finger and the second with the others. Tap a beat with such a pair to choose for that one only." hidden><input type="checkbox" id="kaydaPairs"> Paired Ghe/Ke</label>
         </div>
       </div>
@@ -186,6 +193,6 @@
 </div>
 
 <script src="kayda-parser.js?v=1.9.0" defer></script>
-<script src="app.js?v=2.53.0" defer></script>
+<script src="app.js?v=2.56.0" defer></script>
 </body>
 </html>

@@ -901,39 +901,60 @@
     hands.draw(handsAt(moves, now, 60 / bpm));
     showCaption(now);
   }
-  // Under the hands: the beat being played with its bol lit, then the next beats.
-  const handsNext = document.getElementById("handsStrip"), STRIP_HINT = handsNext.innerHTML, STRIP_BEATS = 3;
-  let stripShown = STRIP_HINT;
+  // With the hands: the beat being played with its bol lit, and the next beats. On
+  // wide screens a column that scrolls up, with the beat before on top; else a row.
+  const handsNext = document.getElementById("handsStrip"), STRIP_HINT = handsNext.innerHTML, STRIP_BEATS = 5;
+  let stripShown = STRIP_HINT, stripAt = null; // { key, list, before }: the beat shown and the one before it
   function showStrip(html, single){
     if (html === stripShown) return;
     stripShown = handsNext.innerHTML = html;
     handsNext.classList.toggle("single", !!single);
+    // A beat too long for its place gets just as much smaller as it needs.
+    const tight = [...handsNext.querySelectorAll("span")].filter(s => s.scrollWidth > s.clientWidth).map(s => [s, (s.clientWidth - 14) / (s.scrollWidth - 12)]);
+    tight.forEach(([s, share]) => { s.style.fontSize = `${Math.max(.6, share).toFixed(3)}em`; });
+  }
+  function scrollStrip(by){
+    if (handsNext.offsetHeight < 100 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return; // a row
+    const rowHeight = handsNext.firstElementChild.offsetHeight;
+    handsNext.animate([{ transform: `translateY(${by * rowHeight}px)` }, { transform: "none" }], { duration: Math.min(180, 400 * secondsPerBeat()), easing: "ease-out" });
   }
   function showCaption(now){
     const thekaBol = b => TAALS[currentTaalKey].bols[b.beatNumber];
     const bols = b => b.strokes ? b.strokes.filter(s => s.text) : [{ text: thekaBol(b), time: -Infinity }];
     const beats = [handsBeat, ...beatsAhead(now)].map(b => b ? bols(b) : []);
     const at = beats[0].filter(s => s.time <= now).length - 1;
-    showStrip(beats.map((list, n) => `<span${list.length > 5 ? ' class="many"' : ""}>` + list.map((s, i) => {
+    // `key`: the beat's number while stepping through, or else the beat itself.
+    const key = study ? study.beat : handsBeat, was = stripAt;
+    let scroll = 0;
+    if (!was || was.key !== key){
+      const n = study ? (study.sec === null ? beatTable.length : kayda.sections[study.sec].beats.length) : 0;
+      scroll = !was ? 0 : !study ? 1 : key === (was.key + 1) % n ? 1 : was.key === (key + 1) % n ? -1 : 0;
+      stripAt = { key, list: beats[0], before: study ? bols(studyBeat(key - 1)) : was ? was.list : [] };
+    }
+    beats.unshift(stripAt.before);
+    showStrip(beats.map((list, n) => "<span>" + list.map((s, i) => {
       const text = s.text[0].toUpperCase() + s.text.slice(1);
-      return n === 0 && i === at ? `<b>${text}</b>` : text;
+      return n === 1 && i === at ? `<b>${text}</b>` : text;
     }).join(" ") + "</span>").join(""), beats.every(list => list.length < 2));
+    if (scroll) scrollStrip(scroll);
     const played = !handsBeat ? [] : handsBeat.strokes ? handsBeat.strokes.flatMap(s => s.sounds) : [thekaBol(handsBeat)];
     const missing = [...new Set(played)].filter(b => !hands.knows(b));
     const note = missing.length ? `${missing.join(", ")} not recorded yet, so the hand rests` : "";
     if (handsNote.textContent !== note) handsNote.textContent = note;
   }
 
+  function studyBeat(b){ // of the theka or section being stepped through, going round
+    const { sec } = study, n = sec === null ? beatTable.length : kayda.sections[sec].beats.length;
+    b = (b + n) % n;
+    return { beatNumber: b % beatTable.length, strokes: sec === null ? null : beatStrokes(sec, b, 0, 100) };
+  }
+
   // The beats after the one on screen, up to STRIP_BEATS: { beatNumber, strokes }.
   function beatsAhead(now){
-    if (study){
-      const { sec, beat } = study, n = sec === null ? beatTable.length : kayda.sections[sec].beats.length;
-      return Array.from({ length: STRIP_BEATS }, (_, i) => (beat + 1 + i) % n)
-        .map(b => ({ beatNumber: b % beatTable.length, strokes: sec === null ? null : beatStrokes(sec, b, 0, 100) }));
-    }
+    if (study) return Array.from({ length: STRIP_BEATS }, (_, i) => studyBeat(study.beat + 1 + i));
     const queued = beatQueue.filter(b => b.time > now);
     const later = peekKaydaBeats(Math.max(0, STRIP_BEATS - queued.length)).map(b => ({ beatNumber: b.beatNumber, strokes: kaydaBeatStrokes(b.k, b.time) }));
-    return [...queued, ...later, null, null, null].slice(0, STRIP_BEATS);
+    return [...queued, ...later, ...Array(STRIP_BEATS).fill(null)].slice(0, STRIP_BEATS);
   }
 
   function restHands(){
@@ -941,6 +962,7 @@
     handMoves = [[], []];
     handsNote.textContent = "";
     showStrip(STRIP_HINT);
+    stripAt = null;
     if (hands && handsOn) hands.rest();
   }
 
@@ -1289,7 +1311,22 @@
   let themeBetween = localStorage.getItem("tablaKaydaThemeBetween") !== "false";
   const themeBetweenCb = document.getElementById("kaydaThemeBetween");
   themeBetweenCb.checked = themeBetween;
-  themeBetweenCb.addEventListener("change", ()=> setThemeBetween(themeBetweenCb.checked));
+  themeBetweenCb.addEventListener("change", ()=>{
+    themeBetween = themeBetweenCb.checked;
+    localStorage.setItem("tablaKaydaThemeBetween", themeBetween);
+    replan();
+  });
+  // How many times each variation is played before going on.
+  const timesSel = document.getElementById("kaydaTimes");
+  timesSel.value = localStorage.getItem("tablaKaydaTimes") || "1";
+  if (!timesSel.value) timesSel.value = "1";
+  let variationTimes = +timesSel.value;
+  timesSel.addEventListener("change", ()=>{
+    variationTimes = +timesSel.value;
+    localStorage.setItem("tablaKaydaTimes", variationTimes);
+    timesSel.blur(); // so Space starts and stops
+    replan();
+  });
   const playBolsCb = document.getElementById("kaydaPlayBols");
   playBolsCb.checked = playKaydaBols;
   playBolsCb.addEventListener("change", ()=>{ // from the next beat
@@ -1386,9 +1423,9 @@
   }
 
   // Each step carries `ord`, its place in the full order (theme 0 and 1,
-  // variation k at 2+2k, the theme after it at 3+2k, the tihai last), so a
-  // plan with and without the in-between themes can be lined up when the
-  // option changes mid-practice.
+  // variation k at 2+2k and its repeats 0.1 apart, the theme after it at 3+2k,
+  // the tihai last), so that plans can be lined up when the in-between themes
+  // or the number of repeats change mid-practice.
   // A page of tukras (independent pieces) is practised one at a time: the
   // chosen tukra loops, with the theka filling the rest of the cycle after
   // its landing on sam. Pick another to switch.
@@ -1414,27 +1451,32 @@
       { sec: theme, ord: 1, label: `${themeName} · 2 of 2` }
     ];
     variations.forEach((v, k) => {
-      plan.push({ sec: v, ord: 2 + 2 * k, label: secs[v].name });
+      for (let i = 0; i < variationTimes; i++)
+        plan.push({ sec: v, ord: 2 + 2 * k + i / 10, label: secs[v].name + (variationTimes > 1 ? ` · ${i + 1} of ${variationTimes}` : "") });
       if (themeBetween) plan.push({ sec: theme, ord: 3 + 2 * k, label: `${themeName} (after ${shortName(secs[v])})` });
     });
     if (ending >= 0) plan.push({ sec: ending, ord: 2 + 2 * variations.length, label: secs[ending].name });
     return plan;
   }
 
-  // Apply a change of the in-between-theme option without disturbing what
-  // is playing: steps up to the current one stay, the rest follow the new
-  // order. An in-between theme that is next up but not yet begun is skipped.
-  function setThemeBetween(on){
-    themeBetween = on;
-    localStorage.setItem("tablaKaydaThemeBetween", on);
+  // Apply a change of the in-between themes or the repeats without disturbing
+  // what is playing: steps up to the current one stay, the rest follow the new
+  // order. A step that is next up but no longer wanted is skipped.
+  function replan(){
     if (!kayda) return;
     const cur = kPlan[kPos.step];
-    if (cur && cur.ord !== undefined && !kPlan.loop){
+    // Stopped on a variation: stay on it, though it may now have fewer repeats.
+    const same = !isPlaying && cur && cur.ord !== undefined && !kPlan.loop && buildPlan().filter(s => s.sec === cur.sec && s.ord <= cur.ord && s.ord > cur.ord - 1).pop();
+    if (same){
+      kPlan = buildPlan();
+      kPos = { step: kPlan.findIndex(s => s.ord === same.ord), beat: 0 };
+    } else if (cur && cur.ord !== undefined && !kPlan.loop){
       // kPos is the next beat to schedule: past beat 0 means this step has
       // begun and must finish; at beat 0 it hasn't, so it may be dropped.
       const keepCurrent = kPos.beat > 0;
       const tail = buildPlan().filter(s => keepCurrent ? s.ord > cur.ord : s.ord >= cur.ord);
-      kPlan = kPlan.slice(0, keepCurrent ? kPos.step + 1 : kPos.step).concat(tail);
+      const relabel = s => buildPlan().find(p => p.ord === s.ord && p.sec === s.sec) || s; // "1 of 2" is now "1 of 3"
+      kPlan = kPlan.slice(0, keepCurrent ? kPos.step + 1 : kPos.step).map(relabel).concat(tail);
       if (kPos.step >= kPlan.length) kPos = { step: kPlan.length, beat: 0 };
     }
     if (kPending) kPending = applyRepeat(kPending.plan, kPending.step);
@@ -2065,6 +2107,7 @@
     const what = tukras ? "tukra" : "variation";
     kEls.sub.textContent = `${taalName}${tempo} · ${n} ${what}${n === 1 ? "" : "s"}`;
     themeBetweenCb.closest("label").hidden = tukras; // no theme in a set of tukras
+    timesSel.closest("label").hidden = tukras || !k.sections.some(s => s.type === "variation");
     pairsCb.closest("label").hidden = !k.sections.some(s => strokesFor(s).some(strokes => strokes && strokes.some(b => b.pair)));
     kEls.loaded.classList.remove("is-none");
     document.body.classList.add("kayda-active"); // compact beat cycle
