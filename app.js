@@ -356,7 +356,7 @@
   // the longest time between bols it suits (seconds); slower, they are played singly.
   const RUNS = {
     TiReKiTe: { bols: ["Ti", "Ra", "Ki", "Ti"], starts: [0, 0.101, 0.19, 0.293], slowest: 0.2 },
-    TiTe: { bols: ["Ti", "Ti"], starts: [0, 0.255], slowest: 0.55 }
+    TiTe: { bols: ["Ti", "Ra"], starts: [0, 0.255], slowest: 0.55 }
   };
   // "Dhin Dhinagina" and "Tin Tinakina" aren't played as their bols are singly:
   // the first stroke rings open and is stopped halfway, the second is open too. They
@@ -598,7 +598,7 @@
   const sectionStrokes = new WeakMap(); // section -> strokes of each beat
 
   function strokesFor(section){
-    if (!sectionStrokes.has(section)) sectionStrokes.set(section, markPairs(markPhrases(KP.strokesOf(section.beats))));
+    if (!sectionStrokes.has(section)) sectionStrokes.set(section, markTitas(markPairs(markPhrases(KP.strokesOf(section.beats)))));
     return sectionStrokes.get(section);
   }
 
@@ -634,6 +634,28 @@
     });
     return beats;
   }
+
+  // Finds each TiTa (or TiTe, TeTe): three fingers, then the pointer. Reversed,
+  // the pointer comes first. It is written the same, so the player chooses.
+  // `tita`: which of the two a bol is, and the beat its TiTa starts on.
+  function markTitas(beats){
+    const all = beats.flatMap((strokes, b) => strokes ? strokes.filter(s => s.sounds.length).map(s => ({ s, b })) : [{ s: { sounds: [] }, b }]);
+    const is = (n, bol) => !!all[n] && all[n].s.sounds.length === 1 && all[n].s.sounds[0] === bol;
+    for (let n = 0; n + 1 < all.length; n++){
+      if (!is(n, "Ti") || !is(n + 1, "Ra") || !/^t[ea]$/i.test(all[n + 1].s.text)) continue;
+      if (is(n + 2, "Ki") && is(n + 3, "Ti")) continue; // TiTeKiTe is a TiReKiTe
+      [0, 1].forEach(i => { all[n + i].s.tita = { i, beat: all[n].b }; });
+    }
+    return beats;
+  }
+  function isReversed(sec, beat){
+    const item = currentItem();
+    return !!item && (item.reversed || []).includes(`${sec}:${beat}`);
+  }
+  const titaStroke = (sec, { tita }) => tita && isReversed(sec, tita.beat) ? { sounds: [tita.i ? "Ti" : "Ra"] } : {};
+  // The beats' two-way bols: "Ge" or "Ki" for a pair, "Ti" for a TiTa, starting on beat b.
+  const choicesOn = (strokes, b) => [...new Set((strokes || []).flatMap(s => s.pair && s.pair.beat === b ? [s.sounds[0]] : s.tita && s.tita.beat === b ? ["Ti"] : []))];
+  const isOther = (sec, beat, bol) => bol === "Ti" ? isReversed(sec, beat) : isPaired(sec, beat);
 
   // Each kayda remembers whether its pairs are played that way (`on`), and the
   // beats tapped to be the other way round (`except`: "section:beat").
@@ -678,7 +700,7 @@
   }
   function beatStrokes(sec, beat, time, spb){
     const strokes = strokesFor(kayda.sections[sec])[beat];
-    return strokes && markRuns(strokes.map(s => ({ ...s, ...phraseRun(s, spb), ...pairStroke(sec, s), time: time + s.at * spb })));
+    return strokes && markRuns(strokes.map(s => ({ ...s, ...phraseRun(s, spb), ...pairStroke(sec, s), ...titaStroke(sec, s), time: time + s.at * spb })));
   }
 
   // Finds the evenly spaced phrases in RUNS; `run` is a bol's place in one.
@@ -973,7 +995,7 @@
       const calm = ()=> setTimeout(()=>{ scheduleAhead = SCHEDULE_AHEAD; }, 4000);
       handsLoading = new Promise(resolve => setTimeout(resolve, 3 * LOOKAHEAD_MS)).then(()=> new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.47.0";
+        s.src = "hand-view.js?v=1.48.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
@@ -1720,11 +1742,12 @@
       cell.title = strokes[i] ? strokes[i].map(s => s.text).filter(Boolean).join(" · ") : "Not read as bols";
       cell.innerHTML = (mark ? `<span class="mark">${mark}</span>` : "") + bolHtml(group);
       cell.addEventListener("click", ()=>{ playBeat(sec, i, cell); cell.blur(); });
-      if (strokes[i] && strokes[i].some(s => s.pair && s.pair.beat === i)){
+      const choices = choicesOn(strokes[i], i);
+      if (choices.length){
         cell.classList.add("has-pair");
         cell.tabIndex = 0;
         cell.setAttribute("role", "button");
-        const show = ()=> showPairTip(cell, sec, i, strokes[i].find(s => s.pair && s.pair.beat === i).sounds[0]);
+        const show = ()=> showPairTip(cell, sec, i, choices);
         cell.addEventListener("click", show);
         cell.addEventListener("keydown", e => { if (e.key === "Enter"){ playBeat(sec, i, cell); show(); } });
         cell.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") waitPairTip(show, 350); });
@@ -1737,32 +1760,39 @@
   }
 
   // ---------- Two Ghes or two Kes together ----------
-  // Marks the pairs on screen that are played with the pointer first.
+  // Marks the pairs and TiTas on screen that are played with the pointer first.
   function showPairs(){
     const sec = parseInt(kGridKey, 10);
     pairsCb.checked = pairStyle().on;
     kCells.forEach((cell, i) => {
       if (!cell.classList.contains("has-pair")) return;
-      const on = isPaired(sec, i);
-      cell.classList.toggle("paired", on);
+      const choices = choicesOn(strokesFor(kayda.sections[sec])[i], i);
+      const reversed = choices.includes("Ti") && isReversed(sec, i), paired = choices.some(bol => bol !== "Ti") && isPaired(sec, i);
+      cell.classList.toggle("paired", paired);
+      cell.classList.toggle("reversed", reversed);
       cell.removeAttribute("title"); // the two ways are shown instead
-      cell.setAttribute("aria-description", (on ? "Paired: pointer finger, then the others." : "Played the usual way.") + " Press to choose between the two.");
+      cell.setAttribute("aria-description", ([paired && "Paired: pointer finger, then the others.", reversed && "Reversed TiTa: pointer finger, then three fingers."].filter(Boolean).join(" ") || "Played the usual way.") + " Press to choose between the two.");
     });
     markPairTip();
     markStudy();
   }
 
-  // The two ways to play a pair, side by side, next to the beat pointed at (or
+  // The two ways to play a pair or a TiTa, side by side, next to the beat pointed at (or
   // tapped). Filmed once with the 3D hands, then played back as pictures, so
   // that it takes nothing from the metronome.
-  const pairTip = document.getElementById("pairTip"), pairWays = [...pairTip.querySelectorAll(".pair-way")], pairNote = document.getElementById("pairTipNote");
+  const pairTip = document.getElementById("pairTip"), pairWays = [...pairTip.querySelectorAll(".pair-way")], pairNote = document.getElementById("pairTipNote"), pairOther = document.getElementById("pairTipOther");
+  const PAIR_TEXT = { // title, the usual way, the other way and what it is
+    Ge: ["Ghe Ghe", "same fingers, twice", "Paired <i>&bull;&bull;</i>", "pointer, then the others"],
+    Ki: ["Ke Ke", "flat hand, twice", "Paired <i>&bull;&bull;</i>", "pointer, then the others"],
+    Ti: ["TiTa", "three fingers, then pointer", "Reversed <i>&#8644;</i>", "pointer, then three fingers"]
+  };
   const pairFilms = {}; // by bol
-  let pairAt = null, pairWait = 0; // { cell, sec, beat, bol }
+  let pairAt = null, pairWait = 0; // { cell, sec, beat, bol, choices }
   function waitPairTip(what, ms){ clearTimeout(pairWait); pairWait = setTimeout(what, ms); }
   function hidePairTip(){ clearTimeout(pairWait); pairAt = null; pairTip.hidden = true; }
   function markPairTip(){
     if (!pairAt) return;
-    const on = isPaired(pairAt.sec, pairAt.beat);
+    const on = isOther(pairAt.sec, pairAt.beat, pairAt.bol);
     pairWays.forEach((way, i) => way.setAttribute("aria-pressed", on === !!i));
   }
   function placePairTip(){
@@ -1772,12 +1802,18 @@
     pairTip.style.top = (below ? cell.offsetTop + cell.offsetHeight + 8 : cell.offsetTop - high) + "px";
     pairTip.style.left = Math.max(6, Math.min(panel.clientWidth - pairTip.offsetWidth - 6, cell.offsetLeft + (cell.offsetWidth - pairTip.offsetWidth) / 2)) + "px";
   }
-  async function showPairTip(cell, sec, beat, bol){
+  async function showPairTip(cell, sec, beat, choices, bol = choices[0]){
     clearTimeout(pairWait);
-    if (pairAt && pairAt.cell === cell) return;
-    const at = pairAt = { cell, sec, beat, bol }, name = bol === "Ge" ? "Ghe" : "Ke";
-    document.getElementById("pairTipTitle").textContent = `${name} ${name}: two ways to play it`;
-    pairWays[0].querySelector("small").textContent = bol === "Ge" ? "same fingers, twice" : "flat hand, twice";
+    if (pairAt && pairAt.cell === cell && pairAt.bol === bol) return;
+    const at = pairAt = { cell, sec, beat, bol, choices }, [name, usual, other, how] = PAIR_TEXT[bol];
+    document.getElementById("pairTipTitle").textContent = `${name}: two ways to play it`;
+    pairWays[0].querySelector("small").textContent = usual;
+    pairWays[1].querySelector("span").innerHTML = other;
+    pairWays[1].querySelector("small").textContent = how;
+    const rest = choices[(choices.indexOf(bol) + 1) % choices.length]; // a beat can hold both a pair and a TiTa
+    pairOther.hidden = choices.length < 2;
+    pairOther.textContent = `Show ${PAIR_TEXT[rest][0]}`;
+    pairOther.onclick = () => showPairTip(at.cell, sec, beat, choices, rest);
     pairWays.forEach(way => { const c = way.querySelector("canvas"); c.getContext("2d").clearRect(0, 0, c.width, c.height); });
     pairNote.textContent = "Loading the hands\u2026";
     pairTip.hidden = false;
@@ -1819,7 +1855,7 @@
   }
   pairWays.forEach((way, i) => way.addEventListener("click", ()=>{
     if (!pairAt) return;
-    if (isPaired(pairAt.sec, pairAt.beat) !== !!i) togglePair(pairAt.sec, pairAt.beat);
+    if (isOther(pairAt.sec, pairAt.beat, pairAt.bol) !== !!i) (pairAt.bol === "Ti" ? toggleTita : togglePair)(pairAt.sec, pairAt.beat);
     playBeat(pairAt.sec, pairAt.beat, pairAt.cell);
   }));
   pairTip.addEventListener("pointerenter", ()=> clearTimeout(pairWait));
@@ -1831,6 +1867,14 @@
     const item = currentItem();
     if (!item) return;
     item.pairs = pairs;
+    saveLibrary();
+    showPairs();
+  }
+
+  function toggleTita(sec, beat){ // from the next beat
+    const item = currentItem(), key = `${sec}:${beat}`, now = (item && item.reversed) || [];
+    if (!item) return;
+    item.reversed = now.includes(key) ? now.filter(k => k !== key) : [...now, key];
     saveLibrary();
     showPairs();
   }
@@ -1981,7 +2025,8 @@
   // Every kayda added (from a PDF or typed in) is kept in localStorage as
   //   { items: [{ id, kayda, added }], current: id }
   // so the player can switch between them. Only the parsed bols are kept,
-  // never the PDF itself; each kayda is a few KB.
+  // never the PDF itself; each kayda is a few KB. An item can also hold how its
+  // bols are fingered (`pairs`, `reversed`); `examples` holds that for the examples.
   const LIB_KEY = "tablaKaydaLibrary";
   let library = { items: [], current: null };
 
@@ -1991,6 +2036,7 @@
       if (saved && Array.isArray(saved.items)){
         library = { items: saved.items.filter(it => it && it.id && it.kayda && Array.isArray(it.kayda.sections)),
           current: saved.current || null };
+        for (const it of exampleItems) Object.assign(it, (saved.examples || {})[it.id]);
       }
     } catch (e) { /* corrupt entry: start empty */ }
     // One-time move of the single kayda saved by the earlier version.
@@ -2006,7 +2052,8 @@
 
   function saveLibrary(){
     try {
-      localStorage.setItem(LIB_KEY, JSON.stringify(library));
+      const examples = Object.fromEntries(exampleItems.filter(it => it.pairs || it.reversed).map(({ id, pairs, reversed }) => [id, { pairs, reversed }]));
+      localStorage.setItem(LIB_KEY, JSON.stringify({ ...library, examples }));
       return true;
     } catch (e){
       setKaydaMsg("Couldn't save: this browser's storage for the page is full. Remove a kayda you no longer need.", true);
@@ -2236,13 +2283,16 @@
     } else {
       // Editing saves over the kayda being edited.
       const item = currentItem();
-      if (item && !item.example){
-        // A tapped pair stays tapped if its beat is still there.
-        const beatAt = (kayda, key) => { const [s, b] = key.split(":"); return ((kayda.sections[s] || {}).beats || [])[b]; };
-        if (item.pairs) item.pairs.except = item.pairs.except.filter(key => beatAt(k, key) && beatAt(k, key) === beatAt(item.kayda, key));
-        item.kayda = k;
+      // A tapped pair or TiTa stays tapped if its beat is still there.
+      const beatAt = (kayda, key) => { const [s, b] = key.split(":"); return ((kayda.sections[s] || {}).beats || [])[b]; };
+      const kept = keys => keys.filter(key => beatAt(k, key) && beatAt(k, key) === beatAt(item.kayda, key));
+      const fingering = { ...(item && item.pairs && { pairs: { ...item.pairs, except: kept(item.pairs.except) } }), ...(item && item.reversed && { reversed: kept(item.reversed) }) };
+      if (item && !item.example) Object.assign(item, fingering, { kayda: k });
+      else { // an edited example becomes your own copy
+        const { id, existed } = addToLibrary(k);
+        library.current = id;
+        if (!existed) Object.assign(currentItem(), fingering);
       }
-      else library.current = addToLibrary(k).id; // an edited example becomes your own copy
       saveLibrary();
       applyKayda(k, false);
     }

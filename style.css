@@ -652,7 +652,13 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
   content:"\2022\2022"; position:absolute; top:3px; right:7px;
   font-size:.68rem; line-height:1.25; letter-spacing:1px; color:var(--teal);
 }
-.kayda-cell.paired.current::after{ color:var(--on-gold); }
+/* A reversed TiTa: two arrows. */
+.kayda-cell.reversed::before{
+  content:"\21C4"; position:absolute; top:2px; right:7px;
+  font-size:.78rem; line-height:1.25; color:var(--teal);
+}
+.kayda-cell.paired.reversed::before{ right:24px; }
+.kayda-cell.paired.current::after, .kayda-cell.reversed.current::before{ color:var(--on-gold); }
 /* The two ways to play such a pair, side by side. */
 .pair-tip{
   position:absolute; z-index:5; width:min(430px, calc(100% - 12px)); box-sizing:border-box; padding:10px;

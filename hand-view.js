@@ -1419,7 +1419,7 @@ void main(){
     return skinShared;
   }
 
-  // `film`: { w, h } to draw single pictures of the bayan, with nothing carried over from one to the next.
+  // `film`: { w, h } to draw single pictures of one `hand` and its drum, with nothing carried over from one to the next.
   function create(canvas, film){
     const g = canvas.getContext("2d");
     let cam = [...VIEWS.front], last = null, drag = null, layers = null, layerKey = "", close = false, framed = null;
@@ -1453,13 +1453,13 @@ void main(){
     const corners = DATA.drums.flatMap((d, k) => [[0, 1.1], [.1, k ? 1.22 : 1.45], [k ? .22 : .25, k ? 1.1 : 1.5]].flatMap(([l, r]) =>
       Array.from({ length: 16 }, (_, i) => add(add(d.c, mul(d.n, -l)), add(mul(d.u, d.r * r * Math.cos(i * Math.PI / 8)), mul(d.w, d.r * r * Math.sin(i * Math.PI / 8)))))));
     // The close view instead frames the drum heads and everywhere the hands go.
-    const framedHands = film ? [1] : [0, 1];
+    const framedHands = film ? [film.hand] : [0, 1];
     const playing = framedHands.map(k => DATA.drums[k]).flatMap(d => Array.from({ length: 24 }, (_, i) => add(d.c, add(mul(d.u, d.r * 1.12 * Math.cos(i * Math.PI / 12)), mul(d.w, d.r * 1.12 * Math.sin(i * Math.PI / 12))))));
     for (const [name, clip] of Object.entries(HIT)) for (const k of framedHands) if (clip[k].length){
       playing.push(...joints(name, k, DATA.pre));
       for (let i = 0; i < DATA.clips[name][k].length; i += 3) playing.push(...[4, 8, 12, 16, 20].map(j => joints(name, k, i)[j])); // lifted too
     }
-    for (const k of ["Dha", "Ki"]) for (const until of [.1, .14, .18]) playing.push(...bayan({ prev: "Dha", next: k, since: .34 - until, until, beat: .34, vary: 1 }).slice(1));
+    if (framedHands.includes(1)) for (const k of ["Dha", "Ki"]) for (const until of [.1, .14, .18]) playing.push(...bayan({ prev: "Dha", next: k, since: .34 - until, until, beat: .34, vary: 1 }).slice(1));
     function fitted(w, h){
       const [yaw, pitch, dist, mid] = cam, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), sc = Math.min(w / 1150, h / 800) * 1400 * LENS;
       if (close){
@@ -1631,21 +1631,23 @@ void main(){
   }
 
   // Two Ghes ("Ge") or two Kes ("Ki") played over and over, the usual way and as
-  // a pair: each a sheet of `count` pictures, `cols` to a row, `fps` a second.
+  // a pair, or a TiTa ("Ti") and its reverse: each a sheet of `count` pictures, `cols` to a row, `fps` a second.
   // Drawn a few at a time so that nothing else has to wait.
   async function film(bol, w, h){
+    const hand = bol === "Ti" ? 0 : 1, ways = hand ? [[bol, bol], [bol + 1, bol + 2]] : [["Ti", "Ra"], ["Ra", "Ti"]];
     const fps = 30, count = 48, cols = 8, GAP = .45, TURN = count / fps, pause = ms => new Promise(r => setTimeout(r, ms));
-    const canvas = document.createElement("canvas"), view = create(canvas, { w, h }), still = { prev: null, next: null, since: 0, until: 1, beat: 1 };
+    const canvas = document.createElement("canvas"), view = create(canvas, { w, h, hand }), still = { prev: null, next: null, since: 0, until: 1, beat: 1 };
     view.view("player"); view.close(true);
     while (!view.settled()) await pause(50);
     const sheets = [];
-    for (const [a, b] of [[bol, bol], [bol + 1, bol + 2]]){
+    for (const [a, b] of ways){
       const sheet = document.createElement("canvas"), g = sheet.getContext("2d");
       sheet.width = w * cols; sheet.height = h * Math.ceil(count / cols);
       let from = performance.now();
       for (let i = 0; i < count; i++){
         const t = i / fps, second = t >= GAP, since = second ? t - GAP : t, beat = second ? TURN - GAP : GAP;
-        view.draw([still, { prev: second ? b : a, next: second ? a : b, since, until: beat - since, beat }]);
+        const move = { prev: second ? b : a, next: second ? a : b, since, until: beat - since, beat };
+        view.draw(hand ? [still, move] : [move, still]);
         g.drawImage(canvas, i % cols * w, Math.floor(i / cols) * h);
         if (performance.now() - from > 8){ await pause(8); from = performance.now(); }
       }
