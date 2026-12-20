@@ -118,11 +118,13 @@
     currentTheme = theme;
     localStorage.setItem('tablaTheme', theme);
     document.documentElement.setAttribute('data-theme', theme);
-    themeToggle.textContent = theme === 'dark' ? '☀️' : '🌙';
+    themeToggle.textContent = theme === 'dark' ? '☀️ Light' : '🌙 Dark';
+    themeToggle.title = theme === 'dark' ? 'Switch to light' : 'Switch to dark';
   }
 
   themeToggle.addEventListener('click', ()=> {
     applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
+    themeToggle.blur(); // so Space starts and stops
   });
 
   // Colour theme: works with either light or dark. The colours are in style.css.
@@ -169,6 +171,31 @@
   for (const [btn, act] of [[zoomOut, ()=> stepZoom(-1)], [zoomReset, ()=> applyZoom(100)], [zoomIn, ()=> stepZoom(1)]])
     btn.addEventListener('click', ()=>{ act(); btn.blur(); }); // so Space starts and stops
   applyZoom(zoomLevel);
+
+  // ---------- Settings menu ----------
+  // Page size and colours are set once and left: they sit under the ⚙ button.
+  const settingsOpen = document.getElementById("settingsOpen"), settingsMenu = document.getElementById("settingsMenu");
+  function showSettings(on){
+    settingsMenu.hidden = !on;
+    settingsOpen.setAttribute("aria-expanded", on);
+  }
+  settingsOpen.addEventListener("click", ()=>{ showSettings(settingsMenu.hidden); settingsOpen.blur(); });
+  document.addEventListener("click", e => {
+    if (!settingsMenu.hidden && !settingsMenu.contains(e.target) && !settingsOpen.contains(e.target)) showSettings(false);
+  });
+  document.addEventListener("keydown", e => { // focus goes back to the page, so Space starts and stops
+    if (e.key === "Escape" && !settingsMenu.hidden){ showSettings(false); document.activeElement.blur(); }
+  });
+
+  // ---------- Keyboard shortcuts list ----------
+  const keysDialog = document.getElementById("keysDialog");
+  // Closed, it hands the focus back to what had it: the page, not the ? button,
+  // so that Space and the arrows work again at once.
+  const showKeys = () => { if (!keysDialog.open){ document.activeElement.blur(); keysDialog.showModal(); } };
+  document.getElementById("keysOpen").addEventListener("click", showKeys);
+  document.addEventListener("keydown", e => {
+    if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)){ e.preventDefault(); showKeys(); }
+  });
 
   // ---------- Build taal selector ----------
   function buildTaalSelector(){
@@ -1063,10 +1090,17 @@
       handsNote.textContent = "Couldn't load the hands. Check your connection, then untick and tick the box.";
     }
   }
+  function setHands(on){
+    localStorage.setItem("tablaShowHands", on);
+    showHands(on);
+  }
   handsToggle.addEventListener("change", ()=>{
-    localStorage.setItem("tablaShowHands", handsToggle.checked);
-    showHands(handsToggle.checked);
+    setHands(handsToggle.checked);
     handsToggle.blur(); // so Space starts and stops
+  });
+  document.addEventListener("keydown", e => {
+    if (e.code !== "KeyH" || e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+    setHands(!handsOn);
   });
   handsViewBtn.addEventListener("click", ()=>{
     handsPlayer = !handsPlayer;
@@ -1270,6 +1304,11 @@
       e.preventDefault();
       togglePlayback();
     }
+    // Up and down change the tempo; with Shift, by 5.
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.target === document.body && !e.ctrlKey && !e.metaKey && !e.altKey){
+      e.preventDefault();
+      setBpm(bpm + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 5 : 1));
+    }
   });
 
   // ---------- Tempo controls ----------
@@ -1278,6 +1317,7 @@
     localStorage.setItem('tablaBpm', bpm);
     dockBpm.value = bpm;
     updatePresetButtons();
+    updateKaydaTempo();
   }
 
   function updatePresetButtons(){
@@ -2193,6 +2233,16 @@
     showKaydaView("loaded");
   }
 
+  // "Play at 120 BPM": the kayda's slowest tempo, offered while the metronome
+  // is outside its range.
+  function updateKaydaTempo(){
+    const useTempoBtn = document.getElementById("kaydaUseTempo");
+    const t = kayda && kayda.tempo;
+    useTempoBtn.hidden = !t || (bpm >= t.min && bpm <= t.max);
+    if (t) useTempoBtn.textContent = `Play at ${t.min} BPM`;
+  }
+  document.getElementById("kaydaUseTempo").addEventListener("click", e =>{ if (kayda && kayda.tempo) setBpm(kayda.tempo.min); e.currentTarget.blur(); });
+
   function unloadKayda(){
     if (isPlaying) stopPlayback(false);
     kayda = null;
@@ -2204,11 +2254,13 @@
   }
 
   // ---------- Loading ----------
-  function applyKayda(k, setTempo){
+  // `chosen`: picked or added just now, rather than brought back on loading
+  // the page. Then its bols are played. Its tempo is offered, not set.
+  function applyKayda(k, chosen){
     if (isPlaying) stopPlayback(false);
     kayda = k;
     if (k.taalKey && TAALS[k.taalKey] && k.taalKey !== currentTaalKey) selectTaal(k.taalKey);
-    if (setTempo && k.tempo) setBpm((k.tempo.min + k.tempo.max) / 2);
+    if (chosen && !playKaydaBols){ playBolsCb.checked = true; playBolsCb.dispatchEvent(new Event("change")); }
     kPlan = []; // the previous item's plan must not carry over
     kPlan = applyRepeat(buildPlan(), 0).plan;
     kPos = { step: 0, beat: 0 };
@@ -2227,6 +2279,7 @@
     pairsCb.closest("label").hidden = !k.sections.some(s => strokesFor(s).some(strokes => strokes && strokes.some(b => b.pair)));
     const item = currentItem(), isExample = !!item && !!item.example;
     if (isExample) kEls.sub.textContent += " · Example: check the bols with your teacher";
+    updateKaydaTempo();
     kEls.loaded.classList.toggle("is-example", isExample);
     kEls.loaded.classList.remove("is-none");
     document.body.classList.add("kayda-active"); // compact beat cycle
@@ -2461,6 +2514,13 @@
   const fitPageToDock = () => {
     document.documentElement.style.setProperty("--dock-h", `${Math.ceil(dock.getBoundingClientRect().height)}px`);
   };
+  // On phones the ··· button shows volume and the bigger tempo steps.
+  const dockMore = document.getElementById("dockMore");
+  dockMore.addEventListener("click", ()=>{
+    const open = dock.classList.toggle("more-open");
+    dockMore.setAttribute("aria-expanded", open);
+    dockMore.blur();
+  });
   if ("ResizeObserver" in window) new ResizeObserver(fitPageToDock).observe(dock);
   fitPageToDock();
 

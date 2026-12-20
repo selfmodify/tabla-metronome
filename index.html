@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tabla Taal Metronome</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23e0a836'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='60' font-weight='bold' text-anchor='middle' dominant-baseline='central' fill='%231b1512'%3EX%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=2.19.0">
+<link rel="stylesheet" href="style.css?v=2.21.0">
 </head>
 <body>
 <div class="page">
@@ -15,19 +15,26 @@
       <h1>Tabla Taal Metronome</h1>
     </div>
     <div class="header-actions">
-      <div class="theme-toggle zoom-group" role="group" aria-label="Page size">
-        <button type="button" id="zoomOut" title="Smaller page" aria-label="Smaller page">&minus;</button>
-        <button type="button" id="zoomReset" class="zoom-level">100%</button>
-        <button type="button" id="zoomIn" title="Larger page" aria-label="Larger page">+</button>
+      <button type="button" class="theme-toggle key-hint" id="keysOpen" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+      <button type="button" class="theme-toggle" id="settingsOpen" title="Settings: page size and colours" aria-label="Settings" aria-expanded="false" aria-controls="settingsMenu">&#9881;</button>
+      <div class="settings-menu" id="settingsMenu" hidden>
+        <div class="settings-row"><span>Page size</span>
+          <div class="theme-toggle zoom-group" role="group" aria-label="Page size">
+            <button type="button" id="zoomOut" title="Smaller page" aria-label="Smaller page">&minus;</button>
+            <button type="button" id="zoomReset" class="zoom-level">100%</button>
+            <button type="button" id="zoomIn" title="Larger page" aria-label="Larger page">+</button>
+          </div></div>
+        <label class="settings-row" for="paletteSelect"><span>Colours</span>
+          <select class="theme-toggle palette-select" id="paletteSelect">
+            <option value="rosewood">Rosewood</option>
+            <option value="holi">Holi</option>
+            <option value="midnight">Midnight</option>
+            <option value="charcoal">Charcoal</option>
+            <option value="classic">Classic</option>
+          </select></label>
+        <div class="settings-row"><span>Light or dark</span>
+          <button type="button" class="theme-toggle theme-mode" id="themeToggle">🌙 Dark</button></div>
       </div>
-      <select class="theme-toggle palette-select" id="paletteSelect" title="Colour theme" aria-label="Colour theme">
-        <option value="rosewood">Rosewood</option>
-        <option value="holi">Holi</option>
-        <option value="midnight">Midnight</option>
-        <option value="charcoal">Charcoal</option>
-        <option value="classic">Classic</option>
-      </select>
-      <button class="theme-toggle" id="themeToggle" title="Light or dark">🌙</button>
     </div>
   </header>
 
@@ -58,7 +65,7 @@
     </div>
     <div class="beat-strip" id="beatStrip"></div>
     <div class="hands-row">
-      <label class="kayda-option"><input type="checkbox" id="handsToggle"> Show hand positions</label>
+      <label class="hands-switch" title="Watch 3D hands play each bol"><input type="checkbox" id="handsToggle"> <span aria-hidden="true">&#9995;</span> Show the hands</label>
       <button type="button" class="step-btn" id="handsView" hidden>Player's view</button>
       <button type="button" class="step-btn" id="handsClose" hidden>Full drums</button>
     </div>
@@ -117,9 +124,9 @@
       </div>
       <p class="kayda-hint kayda-none-hint">No kayda for now: the beat cycle plays on its own. Your saved kaydas are kept; pick one above to practise.</p>
       <div class="kayda-meta">
-        <div class="kayda-sub" id="kaydaSub"></div>
+        <div class="kayda-sub"><span id="kaydaSub"></span> <button type="button" class="link-btn" id="kaydaUseTempo" hidden></button></div>
         <div class="kayda-options">
-          <label class="kayda-option" title="Hear the kayda itself instead of the theka. With the click or manjira sound, both play."><input type="checkbox" id="kaydaPlayBols"> Play kayda bols</label>
+          <label class="kayda-option" title="Hear the kayda itself instead of the theka. With the click or manjira sound, both play. Turned on whenever you pick a kayda."><input type="checkbox" id="kaydaPlayBols"> Play kayda bols</label>
           <label class="kayda-option"><input type="checkbox" id="kaydaThemeBetween" checked> Theme between variations</label>
           <label class="kayda-option" title="Off: the next round starts on the sam where the tukra lands" hidden><input type="checkbox" id="tukraThekaBetween" checked> Theka between repeats</label>
           <label class="kayda-option" title="How many times to play each variation before going on to the next">Play each variation
@@ -162,12 +169,25 @@
   </section>
 
   <footer>
-    Theka syllables shown are simplified, commonly-taught versions for practice &mdash; gharana traditions vary. <span class="key-hint">Space bar toggles start/stop; M mutes.</span>
+    Theka syllables shown are simplified, commonly-taught versions for practice &mdash; gharana traditions vary. <span class="key-hint">Press ? for keyboard shortcuts.</span>
     <div class="build-info" id="buildInfo"></div>
   </footer>
 </div>
 </div>
 
+<dialog class="keys-dialog" id="keysDialog" aria-labelledby="keysTitle">
+  <h2 id="keysTitle">Keyboard shortcuts</h2>
+  <dl>
+    <dt><kbd>Space</kbd></dt><dd>Start or stop</dd>
+    <dt><kbd>M</kbd></dt><dd>Mute or unmute</dd>
+    <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt><dd>Tempo up or down by 1 (<kbd>Shift</kbd>: by 5)</dd>
+    <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt><dd>With the hands shown: the bol before or after</dd>
+    <dt><kbd>H</kbd></dt><dd>Show or hide the hands</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close a tip, a menu or this list</dd>
+    <dt><kbd>?</kbd></dt><dd>This list</dd>
+  </dl>
+  <form method="dialog"><button class="step-btn">Close</button></form>
+</dialog>
 <!-- Start/Stop, tempo and volume: always at the bottom of the screen. -->
 <div class="dock" id="dock">
   <div class="dock-inner">
@@ -188,6 +208,7 @@
       <button type="button" class="step-btn" id="dockVolUp">&plus;</button>
       <button type="button" class="step-btn mute-btn" id="dockMute" title="Mute (M)">🔊</button>
     </div>
+    <button type="button" class="step-btn dock-more" id="dockMore" title="More: volume, &divide;2, &times;2, &plusmn;5" aria-label="More controls" aria-expanded="false">&middot;&middot;&middot;</button>
     <div class="dock-status" id="dockStatus"></div>
     </div>
     <div class="dock-time" id="elapsedTime" title="Elapsed time">00:00:00</div>
@@ -196,6 +217,6 @@
 
 <script src="kayda-parser.js?v=1.11.0" defer></script>
 <script src="examples.js?v=1.0.0" defer></script>
-<script src="app.js?v=2.62.0" defer></script>
+<script src="app.js?v=2.64.0" defer></script>
 </body>
 </html>
