@@ -343,9 +343,11 @@
   // can be played as two recordings at once.
   const RECORDED = {
     Dha: ["Dha"], Tin: ["Tin"], Na: ["Na"], Ta: ["Na"], Ge: ["Ge"], Dhin: ["Dhin"], Tun: ["Tun"],
-    Ti: ["Ti"], Ra: ["Re"], Ki: ["Ki"], Ka: ["Ki"]
+    Ti: ["Ti"], Ra: ["Re"], Ki: ["Ki"], Ka: ["Ki"],
+    Ge1: ["Ge1"], Ge2: ["Ge2"], Ki1: ["Ki1"], Ki2: ["Ki2"] // see markPairs
   };
-  const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"], Ti: ["dayan"], Re: ["dayan"], Ki: ["bayan"], Tun: ["dayan"], Dhin: ["dayan", "bayan"] };
+  const STROKE_DRUMS = { Dha: ["dayan", "bayan"], Tin: ["dayan"], Na: ["dayan"], Ge: ["bayan"], Ti: ["dayan"], Re: ["dayan"], Ki: ["bayan"], Tun: ["dayan"], Dhin: ["dayan", "bayan"],
+    Ge1: ["bayan"], Ge2: ["bayan"], Ki1: ["bayan"], Ki2: ["bayan"] };
   // Phrases recorded as a whole: where each bol starts in the recording, and
   // the longest time between bols it suits (seconds); slower, they are played singly.
   const RUNS = {
@@ -373,7 +375,7 @@
 
   function loadStrokes(){
     const s = document.createElement("script");
-    s.src = "tabla-sounds.js?v=1.5.0";
+    s.src = "tabla-sounds.js?v=1.6.0";
     s.onload = () => {
       const decoder = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
       Object.entries(window.TABLA_SOUNDS).forEach(([stroke, base64]) => {
@@ -587,11 +589,11 @@
   // "Play kayda bols": the strokes of each beat wait here until they are due,
   // so that Stop also stops the rest of the beat.
   let playKaydaBols = localStorage.getItem("tablaKaydaPlayBols") === "true";
-  let kaydaStrokes = []; // { time, accent, sounds, run }
+  let kaydaStrokes = []; // { time, accent, sounds, run, play }
   const sectionStrokes = new WeakMap(); // section -> strokes of each beat
 
   function strokesFor(section){
-    if (!sectionStrokes.has(section)) sectionStrokes.set(section, markPhrases(KP.strokesOf(section.beats)));
+    if (!sectionStrokes.has(section)) sectionStrokes.set(section, markPairs(markPhrases(KP.strokesOf(section.beats))));
     return sectionStrokes.get(section);
   }
 
@@ -609,6 +611,41 @@
     return beats;
   }
 
+  // Finds two Ghes or two Kes in a row. Some players strike the first with the
+  // pointer and the second with the other fingers. `pair`: which of the two a
+  // bol is, and where its pair starts (the beat, and the stroke in that beat).
+  function markPairs(beats){
+    let last = null; // the stroke before, if a pair can start on it
+    beats.forEach((strokes, b) => {
+      if (!strokes) last = null;
+      else strokes.forEach((s, i) => {
+        const bol = s.sounds.length === 1 && (s.sounds[0] === "Ge" || s.sounds[0] === "Ki") ? s.sounds[0] : null;
+        if (bol && last && last.bol === bol){
+          last.s.pair = { i: 0, beat: last.beat, at: last.at };
+          s.pair = { i: 1, beat: last.beat, at: last.at };
+          last = null; // of three in a row, the third is single
+        } else last = bol ? { s, bol, beat: b, at: i } : null;
+      });
+    });
+    return beats;
+  }
+
+  // Each kayda remembers whether its pairs are played that way (`on`), and the
+  // beats tapped to be the other way round (`except`: "section:beat").
+  function pairStyle(){
+    const item = currentItem();
+    return (item && item.pairs) || { on: false, except: [] };
+  }
+  function isPaired(sec, beat){
+    const { on, except } = pairStyle();
+    return on !== except.includes(`${sec}:${beat}`);
+  }
+  function pairStroke(sec, { pair, sounds }){
+    if (!pair || !isPaired(sec, pair.beat)) return {};
+    const play = sounds[0] + (pair.i + 1);
+    return { play, hand: play };
+  }
+
   // How to play a bol of a phrase at this tempo.
   function phraseRun({ phrase }){
     if (!phrase) return {};
@@ -621,9 +658,10 @@
   const DRUM_OF = { Dha: ["dayan", "bayan"], Dhin: ["dayan", "bayan"], Ge: ["bayan"], Ki: ["bayan"], Ka: ["bayan"] };
   function playKaydaStrokes(until){
     while (kaydaStrokes.length && kaydaStrokes[0].time < until){
-      const { time, accent, sounds, run } = kaydaStrokes.shift();
+      const { time, accent, sounds, run, play } = kaydaStrokes.shift();
       dampDrums(sounds.flatMap(s => DRUM_OF[s] || ["dayan"]), time);
-      if (!run || !playRunBol(run, accent, time)) sounds.forEach(s => playBol(s, accent, time));
+      if (run && playRunBol(run, accent, time)) continue;
+      if (!play || !playRecorded(play, accent, time)) sounds.forEach(s => playBol(s, accent, time));
     }
   }
 
@@ -632,7 +670,7 @@
   function kaydaBeatStrokes(k, time){
     if (!playKaydaBols || !k || k.rest) return null;
     const strokes = strokesFor(kayda.sections[k.sec])[k.beat];
-    return strokes && markRuns(strokes.map(s => ({ ...s, ...phraseRun(s), time: time + s.at * secondsPerBeat() })));
+    return strokes && markRuns(strokes.map(s => ({ ...s, ...phraseRun(s), ...pairStroke(k.sec, s), time: time + s.at * secondsPerBeat() })));
   }
 
   // Finds the evenly spaced phrases in RUNS; `run` is a bol's place in one.
@@ -659,8 +697,8 @@
     addHandMoves(handMoves, beatNumber, time, kaydaPlays);
     const accent = beatTable[beatNumber].accent;
     const bol = TAALS[currentTaalKey].bols[beatNumber];
-    if (kaydaPlays) kaydaPlays.forEach(({ time, at, sounds, run }) => {
-      if (sounds.length) kaydaStrokes.push({ time, accent: at === 0 ? accent : "", sounds, run });
+    if (kaydaPlays) kaydaPlays.forEach(({ time, at, sounds, run, play }) => {
+      if (sounds.length) kaydaStrokes.push({ time, accent: at === 0 ? accent : "", sounds, run, play });
     });
     if (USE_AUDIO_SAMPLES){
       if (!kaydaPlays) playSample(bol, time, accent);
@@ -883,7 +921,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.29.0";
+        s.src = "hand-view.js?v=1.32.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
@@ -1054,6 +1092,8 @@
     playKaydaBols = playBolsCb.checked;
     localStorage.setItem("tablaKaydaPlayBols", playKaydaBols);
   });
+  const pairsCb = document.getElementById("kaydaPairs");
+  pairsCb.addEventListener("change", ()=> setPairs({ on: pairsCb.checked, except: [] }));
   let repeatOn = localStorage.getItem("tablaKaydaRepeat") === "true"; // loop the chosen section
 
   function cycleLen(){ return beatTable.length; }
@@ -1376,7 +1416,7 @@
     const rowLen = gridRowLen(sec);
     fitBolSize(rowLen);
     const key = `${sec}|${currentTaalKey}|${rowLen}`;
-    if (key === kGridKey) return;
+    if (key === kGridKey){ showPairs(); return; }
     kGridKey = key;
     const beats = kayda.sections[sec].beats;
     const strokes = strokesFor(kayda.sections[sec]);
@@ -1418,9 +1458,44 @@
       // How "Play kayda bols" reads this beat.
       cell.title = strokes[i] ? strokes[i].map(s => s.text).filter(Boolean).join(" · ") : "Not read as bols";
       cell.innerHTML = (mark ? `<span class="mark">${mark}</span>` : "") + bolHtml(group);
+      if (strokes[i] && strokes[i].some(s => s.pair && s.pair.beat === i)){
+        cell.classList.add("has-pair");
+        cell.tabIndex = 0;
+        cell.setAttribute("role", "button");
+        cell.addEventListener("click", ()=> togglePair(sec, i));
+        cell.addEventListener("keydown", e => { if (e.key === "Enter") togglePair(sec, i); });
+      }
       kEls.grid.appendChild(cell);
       return cell;
     });
+    showPairs();
+  }
+
+  // ---------- Two Ghes or two Kes together ----------
+  // Marks the pairs on screen that are played with the pointer first.
+  function showPairs(){
+    const sec = parseInt(kGridKey, 10);
+    pairsCb.checked = pairStyle().on;
+    kCells.forEach((cell, i) => {
+      if (!cell.classList.contains("has-pair")) return;
+      const on = isPaired(sec, i);
+      cell.classList.toggle("paired", on);
+      cell.setAttribute("aria-pressed", on);
+      cell.title = on ? "Paired: pointer finger, then the others. Tap to play this one the usual way." : "Tap to play this pair with the pointer finger, then the others.";
+    });
+  }
+
+  function setPairs(pairs){ // from the next beat
+    const item = currentItem();
+    if (!item) return;
+    item.pairs = pairs;
+    saveLibrary();
+    showPairs();
+  }
+
+  function togglePair(sec, beat){
+    const { on, except } = pairStyle(), key = `${sec}:${beat}`;
+    setPairs({ on, except: except.includes(key) ? except.filter(k => k !== key) : [...except, key] });
   }
 
   function renderKaydaNav(k){
@@ -1703,6 +1778,7 @@
     const what = tukras ? "tukra" : "variation";
     kEls.sub.textContent = `${taalName}${tempo} · ${n} ${what}${n === 1 ? "" : "s"}`;
     themeBetweenCb.closest("label").hidden = tukras; // no theme in a set of tukras
+    pairsCb.closest("label").hidden = !k.sections.some(s => strokesFor(s).some(strokes => strokes && strokes.some(b => b.pair)));
     kEls.loaded.classList.remove("is-none");
     document.body.classList.add("kayda-active"); // compact beat cycle
     showKaydaView("loaded");
@@ -1800,7 +1876,12 @@
     } else {
       // Editing saves over the kayda being edited.
       const item = currentItem();
-      if (item) item.kayda = k;
+      if (item){
+        // A tapped pair stays tapped if its beat is still there.
+        const beatAt = (kayda, key) => { const [s, b] = key.split(":"); return ((kayda.sections[s] || {}).beats || [])[b]; };
+        if (item.pairs) item.pairs.except = item.pairs.except.filter(key => beatAt(k, key) && beatAt(k, key) === beatAt(item.kayda, key));
+        item.kayda = k;
+      }
       else library.current = addToLibrary(k).id;
       saveLibrary();
       applyKayda(k, false);

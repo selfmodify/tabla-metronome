@@ -572,6 +572,14 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
   position:absolute; top:3px; left:7px;
   font-size:.68rem; font-weight:700; color:var(--text-dim);
 }
+/* Two Ghes or two Kes together: two dots when played pointer first. */
+.kayda-cell.has-pair{ cursor:pointer; }
+.kayda-cell.has-pair:focus-visible{ outline:2px solid var(--gold); outline-offset:2px; }
+.kayda-cell.paired::after{
+  content:"\2022\2022"; position:absolute; top:3px; right:7px;
+  font-size:.68rem; line-height:1.25; letter-spacing:1px; color:var(--teal);
+}
+.kayda-cell.paired.current::after{ color:var(--on-gold); }
 .kayda-cell.sam{ border-color:var(--gold-dim); }
 .kayda-cell.sam .mark{ color:var(--gold); }
 .kayda-cell.khali .mark{ color:var(--teal); }
