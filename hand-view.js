@@ -151,13 +151,17 @@
 
   // Hand pose `since` seconds after its last stroke (bol `prev`) and `until`
   // seconds before its next one (bol `next`); `beat` is the time between them.
-  function pose(hand, { prev, next, since, until, beat }){
+  function pose(hand, move){
+    const { prev, next, since, until, beat } = move;
     const rest = points(DATA.rest[hand]);
     const a = prev && BOLS[prev] && BOLS[prev][hand], b = next && BOLS[next] && BOLS[next][hand];
     const from = a ? joints(a, hand, DATA.pre + since * DATA.fps) : rest;
-    if (!next) return from;
-    const flowing = a && b && flow(hand, a, b, since, beat);
+    if (!next) return hand === 1 ? bayan(move) : from;
+    const flowing = a && b && (hand === 0 || /^(Ge1Ge2|Ki1Ki2)$/.test(a + b)) && flow(hand, a, b, since, beat);
+    // The pair ends with the other fingers folded, as after any Ghe.
+    if (flowing && b === "Ge2") return flowing.map((p, j) => add(p, mul(sub(BAYAN.land.Ge2[j], joints(b, 1, DATA.pre)[j]), ease(since / beat))));
     if (flowing) return flowing;
+    if (hand === 1) return bayan(move);
     // The lift takes its recorded time, or most of the beat when that is shorter.
     const lift = Math.min(DATA.pre / DATA.fps, .6 * beat);
     // In fast phrases the hand lifts less high, rather than ever faster.
@@ -448,6 +452,31 @@
       return add(knuckle, add(mul(along, x * stretch), mul(out, y * stretch)));
     });
   }
+  // The cameras saw the knuckles too near the wrist, which made the fingers long
+  // and the palm short. Each finger and its part of the palm are shared out as in
+  // a real hand, as long together as recorded; the fingertips stay where they were.
+  for (const k of [0, 1]){
+    const SHARE = { 5: .415, 9: .46, 13: .452, 17: .378 }; // the finger's share of the way from wrist to fingertip
+    const lists = [...new Set([...Object.values(DATA.clips).map(c => c[k]), ...Object.values(FLOW).flatMap(f => (f[k] || []).map(t => t.v)), [DATA.rest[k]]].filter(Boolean))];
+    const all = lists.flat().map(points), median = f => { const L = all.map(f).sort((a, b) => a - b); return L[L.length >> 1]; };
+    const long = (P, a, b) => Math.hypot(...sub(P[b], P[a])), plan = {};
+    for (const f in SHARE){
+      const L = [0, 1, 2].map(m => median(P => long(P, +f + m, +f + m + 1))), full = L[0] + L[1] + L[2], wanted = SHARE[f] * (full + median(P => long(P, 0, f)));
+      plan[f] = { L: L.map(x => x * wanted / full), move: full - wanted };
+    }
+    const put = v => {
+      const P = points(v), out = points(v), back = mul(backOf(P), BACK[k] * .014);
+      for (const key in plan){
+        const f = +key, { L, move } = plan[f], tip = P[f + 3], line = unit(sub(tip, P[f])), mid = sub(mul(add(P[f + 1], P[f + 2]), .5), P[f]);
+        out[f] = add(P[f], mul(unit(add(unit(sub(P[f], P[0])), mul(line, .6))), move));
+        const J = curled(out[f], tip, L, add(sub(mid, mul(line, dot(mid, line))), back));
+        J.forEach((p, m) => { out[f + 1 + m] = add(p, mul(sub(tip, J[2]), (m + 1) / 3)); });
+      }
+      return out.flat().map(x => x * 1e4);
+    };
+    for (const list of lists) if (list[0] !== DATA.rest[k]) list.forEach((v, i) => { list[i] = put(v); });
+    DATA.rest[k] = put(DATA.rest[k]);
+  }
   // The left hand was partly hidden from the cameras: its palm was tracked
   // bobbing by a couple of cm around each stroke, and its fingers changing
   // length. Its palm is steadied and its fingers get one length each, while the
@@ -532,6 +561,94 @@
     const all = [...Object.values(DATA.clips).map(c => c[k] || []), ...Object.values(FLOW).flatMap(f => (f[k] || []).map(t => t.v))].flat().map(points);
     return FINGERS.map(f => [1, 2, 3].map(m => { const L = all.map(P => Math.hypot(...sub(P[f + m], P[f + m - 1]))).sort((a, b) => a - b); return L[L.length >> 1]; }));
   });
+  // ---------- The bayan hand ----------
+  // The cameras saw this hand only in part, so it moves by what the recordings
+  // show to the eye: the heel of the hand stays planted and the palm rocks up
+  // from it; the pointer reaches out long while the other fingers fold together;
+  // the fingers open as they rise and snap shut at the end of the fall; then the
+  // hand holds still, the fingers just clear of the skin so that it can ring.
+  const spin = (v, axis, a) => add(add(mul(v, Math.cos(a)), mul(cross(axis, v), Math.sin(a))), mul(axis, dot(axis, v) * (1 - Math.cos(a))));
+  // A straight finger from its knuckle, towards a tip at the same height.
+  function straight(base, tip, L, n){
+    const reach = sub(tip, base), drop = dot(reach, n), level = unit(sub(reach, mul(n, drop))), full = L[0] + L[1] + L[2];
+    const to = unit(add(mul(n, drop), mul(level, Math.sqrt(Math.max(1e-6, full * full - drop * drop)))));
+    return [L[0], L[0] + L[1], full].map(s => add(base, mul(to, s)));
+  }
+  // In a Ke all the fingers lie out flat, the pointer a little apart so that none hides another.
+  const isKe = bol => !!bol && !!BOLS[bol] && /^Ki/.test(BOLS[bol][1] || "");
+  for (const name of ["Ki", "Ki1", "Ki2"]) DATA.clips[name][1] = DATA.clips[name][1].map(v => {
+    const P = points(v);
+    const n = DATA.drums[1].n, across = unit(sub(P[17], P[5]));
+    [5, 9, 13, 17].forEach((f, i) => straight(P[f], add(P[f + 3], mul(across, [-.008, 0, .001, .002][i])), LENGTHS[1][i + 1], n).forEach((p, m) => { P[f + 1 + m] = p; }));
+    return P.flat().map(x => x * 1e4);
+  });
+  const BAYAN = (() => {
+    const d = DATA.drums[1], land = {};
+    // One finger from its knuckle, bent by these angles away from straight on.
+    const finger = (base, ahead, axis, L, [a, b, c]) => {
+      const p1 = add(base, mul(spin(ahead, axis, a), L[0])), p2 = add(p1, mul(spin(ahead, axis, a + b), L[1]));
+      return [p1, p2, add(p2, mul(spin(ahead, axis, a + b + c), L[2]))];
+    };
+    for (const name in DATA.clips) if (DATA.clips[name][1]){
+      const P = joints(name, 1, DATA.pre);
+      if (["Dha", "Dhin", "Ghe", "Ge2"].includes(name)){
+        const back = mul(backOf(P), BACK[1]);
+        const way = unit(sub(P[9], P[0])), flat = v => unit(sub(v, mul(back, dot(v, back))));
+        const across = unit(sub(flat(sub(P[17], P[5])), mul(flat(way), dot(flat(sub(P[17], P[5])), flat(way)))));
+        // The middle finger bends in one line from its knuckle to where it strikes.
+        curled(P[9], P[12], LENGTHS[1][2], add(flat(way), back)).forEach((p, m) => { P[10 + m] = p; });
+        // The ring finger lies against it, bent alike, and they strike as one.
+        const bend = (a, b, c) => Math.acos(clamp(dot(unit(sub(b, a)), unit(sub(c, b))), -1, 1));
+        const same = [bend(P[9], P[10], P[11]), bend(P[10], P[11], P[12])];
+        // The others, beside it: how far each joint keeps from the middle finger's,
+        // their bends, and how high the tip is held.
+        for (const [i, f, apart, bends, high] of [...(name === "Ge2" ? [] : [[1, 5, [-.019, -.019, -.019], [.22, .12], .010]]), [3, 13, [.0136, .0120, .0112], same, height(P[12], d) + .001], [4, 17, [.0305, .0285, .0270], [1.18, .70], .012]]){
+          const ahead = flat(way), axis = unit(cross(back, ahead)), bent = a => finger(P[f], ahead, axis, LENGTHS[1][i], [a, ...bends]);
+          let low = -.9, up = 1.5; // the knuckle bends until the tip is at its height
+          for (let n = 0; n < 24; n++){ const a = (low + up) / 2; if (height(bent(a)[2], d) > high) low = a; else up = a; }
+          const J = bent(low).map((p, m) => add(p, mul(across, dot(sub(P[10 + m], P[9]), across) * (f > 9 ? 1 : .4) + apart[m] - dot(sub(p, P[9]), across))));
+          J.forEach((p, m) => { P[f + 1 + m] = p; });
+        }
+      }
+      land[name] = P;
+    }
+    return { land, d };
+  })();
+  // `rock`: how far the palm is raised; `open`: how far the fingers have opened; `clear`: lifted off after the stroke.
+  function raisedPalm(P, rock, open, clear){
+    const n = BAYAN.d.n, back = mul(backOf(P), BACK[1]), way = unit(sub(P[9], P[0])), axis = unit(cross(back, way));
+    const heel = add(add(P[0], mul(way, .022)), mul(back, -.018)), out = P.map(p => [...p]);
+    const turn = (from, at, a) => { for (const j of from) out[j] = add(at, spin(sub(out[j], at), axis, a)); };
+    [[5, .30, .06, .10], [9, .22, .62, .12], [13, .22, .62, .12], [17, .12, .34, .09]].forEach(([f, m, p, c]) => {
+      turn([f + 3], out[f + 2], -p * .6 * open); turn([f + 2, f + 3], out[f + 1], -p * open); turn([f + 1, f + 2, f + 3], out[f], -m * open - c * clear);
+    });
+    turn(out.map((_, j) => j), heel, -rock);
+    return out;
+  }
+  function bayan({ prev, next, since, until, beat, vary = .5 }){
+    const name = bol => bol && BOLS[bol] && BOLS[bol][1], a = name(prev), b = name(next), rest = points(DATA.rest[1]);
+    const rings = c => c && !/^Ki/.test(c), clear = rings(a) ? ease(since / .11) : 0;
+    const A = a ? BAYAN.land[a] : rest;
+    if (!next) return raisedPalm(A, 0, 0, clear);
+    const B = b ? BAYAN.land[b] : rest, time = Math.min(b ? .34 : .6, .86 * beat), x = clamp(until / time, 0, 1);
+    const over = ease((1 - x) / .72), both = p => p.map((v, j) => v);
+    if (!b) return mix(raisedPalm(A, 0, 0, clear), B, ease(1 - x));
+    // Up by a third of the way, then down ever faster; the fingers come after the palm.
+    const PEAK = .40, rise = t => ease(t / (1 - PEAK)), y = Math.min(1, x / PEAK);
+    const palm = x > PEAK ? rise(1 - x) : y * (2 - y), fingers = x > PEAK ? rise(1 - x - .07) / rise(1 - PEAK - .07) : 1 - Math.pow(1 - y, 4);
+    const size = clamp(time / .27, .22, 1) * (.86 + .28 * vary) * (a ? 1 : .6);
+    const pose = (P, c) => raisedPalm(P, .58 * size * palm, size * fingers * (rings(b) ? 1 : .6), c * (1 - over));
+    return mix(pose(A, clear), pose(B, clear), over);
+  }
+
+  // Which way a thumb bends, as seen from its palm: the average of all recordings.
+  // Without it a nearly straight thumb could flip over.
+  const palmAxes = P => { const way = unit(sub(P[9], P[0])), back = backOf(P); return [way, back, cross(way, back)]; };
+  const THUMBS = [0, 1].map(k => Object.values(DATA.clips).flatMap(c => c[k] || []).map(points).reduce((s, P) => {
+    const line = unit(sub(P[4], P[1])), mid = sub(mul(add(P[2], P[3]), .5), P[1]), side = sub(mid, mul(line, dot(mid, line)));
+    return s.map((x, i) => x + dot(side, palmAxes(P)[i]));
+  }, [0, 0, 0])).map(unit);
+
   function alive(k, P, { prev, next, since, until, beat }){
     const n = DATA.drums[k].n, d = DATA.drums[k], clip = prev && BOLS[prev] && BOLS[prev][k], hits = clip ? HIT[clip][k] : [], out = P.map(p => [...p]);
     const coming = next && BOLS[next] && BOLS[next][k], calm = next ? until : 1; // nothing is left of this when the next one lands
@@ -541,25 +658,20 @@
     const breath = k ? .0003 : .0011, rise = add(mul(n, wait * breath * Math.sin(TAU * since / 3.1) - (k ? 0 : .0016 * room * (hits.length ? swing(since, .19, .06) : 0))), [0, 0, 0]);
     for (const j of [0, 1, 5, 9, 13, 17]) out[j] = add(out[j], rise);
     FINGERS.forEach((f, i) => {
-      const t = f + 3, struck = hits.includes(t), late = .012 * Math.abs(i + 1 - lead);
+      const t = f + 3, struck = hits.includes(t) || k === 1 && f === 13 && hits.includes(12), late = .012 * Math.abs(i + 1 - lead);
       let move = wait * (i ? .0017 : .0009) * Math.sin(TAU * since / 3.1 - .55 * i);
       if (!struck && hits.length) move -= (k ? .0022 : .0042) * (i ? 1 : .5) * room * swing(since - late, .2, .065);
       const high = height(P[t], d);
       let tip = add(out[t], mul(n, Math.max(move, Math.min(0, .006 - high)))); // never through the skin
-      // The bayan hand's idle fingers were hidden from the cameras, and guessed too tightly curled.
-      if (k){
-        const near = hit => 1 - ease(hit / .16), busy = Math.max(struck ? near(since) : 0, coming && HIT[coming][k].includes(t) ? near(until) : 0);
-        const full = LENGTHS[k][i].reduce((s, x) => s + x, 0), reach = sub(tip, out[f]), span = Math.hypot(...reach), short = Math.max(0, .9 * full - span);
-        tip = add(tip, mul(reach, (1 - busy) * .62 * short * short / (short + .004) / span));
-        tip = add(tip, mul(n, Math.max(0, Math.min(high, .009) - height(tip, d))));
-      }
       const base = out[f], line = unit(sub(tip, base)), mid = sub(mul(add(out[f + 1], out[f + 2]), .5), base);
-      const bulge = add(sub(mid, mul(line, dot(mid, line))), mul(backOf(P), BACK[k] * (i ? .014 : 0)));
-      const J = curled(base, tip, LENGTHS[k][i], bulge);
+      const bulge = add(sub(mid, mul(line, dot(mid, line))), i ? mul(unit(add(mul(backOf(P), BACK[k]), unit(sub(P[f], P[0])))), k ? .03 : .014) : palmAxes(P).reduce((s, v, j) => add(s, mul(v, THUMBS[k][j] * .02)), [0, 0, 0]));
+      const J = curled(base, tip, LENGTHS[k][i], bulge), out1 = next ? ease(since / beat) : 0;
+      const flat = k && i ? (isKe(prev) ? 1 - out1 : 0) + (isKe(next) ? out1 : 0) : 0;
+      if (flat) straight(base, tip, LENGTHS[k][i], n).forEach((p, m) => { J[m] = mix([J[m]], [p], flat)[0]; });
       // A finger held out of reach of its own length keeps its place on the drum.
-      J.forEach((p, m) => { out[f + 1 + m] = add(p, mul(sub(tip, J[2]), (m + 1) / 3)); });
+      J.forEach((p, m) => { out[f + 1 + m] = add(p, mul(sub(tip, J[2]), (m + 1) / 3 * (1 - flat))); });
       if (struck){ // pressed flat: the last joint gives way towards the drum
-        const press = Math.min(1, since / .016) * Math.exp(-since / .07) * room, give = Math.max(0, height(out[f + 2], d) - .009);
+        const press = (1 - flat) * Math.min(1, since / .016) * Math.exp(-since / .07) * room, give = Math.max(0, height(out[f + 2], d) - .009);
         out[f + 2] = add(out[f + 2], mul(n, -press * Math.min(.0026, give))); out[f + 1] = add(out[f + 1], mul(n, -press * .0011));
       }
     });
@@ -723,29 +835,40 @@
   // hand-model.js holds a left hand; the right one is its mirror image. Each of
   // its bones is laid along the matching pair of recorded joints. The plain
   // drawing above is used until it has loaded, and where WebGL is missing or slow.
+  const BLUR = 8; // at most this many moments in one frame
   const MODEL_FILE = "hand-model.js?v=1.0.0";
   const HAND_VERTEX = `
 precision highp float;
 attribute vec3 position, normal; attribute vec2 uv; attribute vec4 bones, weights;
-uniform vec4 bone[63], view; uniform vec3 eye, right, up, toward, wrist; uniform float width;
-varying vec3 vP, vN; varying vec2 vUv; varying float vArm;
+uniform vec4 bone[63], view; uniform vec3 eye, right, up, toward, wrist, J[21]; uniform float width, lit[5];
+varying vec3 vP, vN; varying vec2 vUv; varying float vArm, vLit;
+void knuckle(vec3 a, vec3 b, vec3 c, float r){ // the bone shows through where a joint is bent
+  vec3 u = normalize(b - a), w = normalize(c - b), out1 = u - w; float bent = length(out1), d = length(vP - b) / r;
+  if (bent > .05) vP += out1 / bent * min(bent, 1.4) * .0021 * exp(-d * d) * max(dot(normalize(vN), out1 / bent), 0.);
+}
 void main(){
-  vec4 a = vec4(0.), b = vec4(0.), c = vec4(0.);
+  vec4 a = vec4(0.), b = vec4(0.), c = vec4(0.); vLit = 0.;
   for (int i = 0; i < 4; i++){
     int j = int((i == 0 ? bones.x : i == 1 ? bones.y : i == 2 ? bones.z : bones.w) + .5) * 3;
     float w = i == 0 ? weights.x : i == 1 ? weights.y : i == 2 ? weights.z : weights.w;
     a += bone[j] * w; b += bone[j + 1] * w; c += bone[j + 2] * w;
+    vLit += w * (j == 24 ? lit[0] : j == 33 ? lit[1] : j == 42 ? lit[2] : j == 51 ? lit[3] : j == 60 ? lit[4] : 0.); // the last bone of each finger
   }
   vec4 p = vec4(position, 1.);
   vP = vec3(dot(a, p), dot(b, p), dot(c, p)); vN = vec3(dot(a.xyz, normal), dot(b.xyz, normal), dot(c.xyz, normal)); vUv = uv; vArm = dot(position, wrist);
+  knuckle(J[1], J[2], J[3], .011);
+  knuckle(J[0], J[5], J[6], .012); knuckle(J[5], J[6], J[7], .0095); knuckle(J[6], J[7], J[8], .0075);
+  knuckle(J[0], J[9], J[10], .012); knuckle(J[9], J[10], J[11], .0095); knuckle(J[10], J[11], J[12], .0075);
+  knuckle(J[0], J[13], J[14], .012); knuckle(J[13], J[14], J[15], .0095); knuckle(J[14], J[15], J[16], .0075);
+  knuckle(J[0], J[17], J[18], .012); knuckle(J[17], J[18], J[19], .0095); knuckle(J[18], J[19], J[20], .0075);
   vec3 q = vP - eye; float z = -dot(q, toward);
   gl_Position = vec4((dot(q, right) * view.z + view.x * z) * 2. / width - z, dot(q, up) * view.z * 2. / view.w + (1. - 2. * view.y / view.w) * z, z * 1.1 - .6, z);
 }`;
   const HAND_FRAGMENT = `
 #extension GL_OES_standard_derivatives : enable
 precision highp float;
-uniform sampler2D skin, relief; uniform vec3 J[21], eye, light; uniform float lit[5];
-varying vec3 vP, vN; varying vec2 vUv; varying float vArm;
+uniform sampler2D skin, relief; uniform vec3 J[21], eye, light; uniform float side;
+varying vec3 vP, vN; varying vec2 vUv; varying float vArm, vLit;
 float bone(vec3 p, vec3 n, vec3 a, vec3 b, float r){ // how much of the sky a finger bone hides
   vec3 ab = b - a, c = a + ab * clamp(dot(p - a, ab) / dot(ab, ab), 0., 1.) - p; float d = length(c);
   return 1. - .75 * clamp(dot(n, c) / d, 0., 1.) * min(1., r * r / (d * d));
@@ -771,7 +894,7 @@ void main(){
   vec2 slope = (fine.xy - 128. / 255.) * 2.;
   vec3 broad = normalize(n - min(dot(n, v), 0.) * 1.3 * v); // in a fold of skin the model can turn inside out
   n = normalize(broad - T * slope.x - B * slope.y);
-  float ao = 1., sh = 1., glow = 0., nail = fine.z, hollow = fine.w;
+  float ao = 1., sh = 1., tips = 0., nail = fine.z, hollow = fine.w, taut = 0., cord = 0.;
   for (int f = 0; f < 5; f++){
     vec3 a, b, c, d;
     if (f == 0){ a = J[1]; b = J[2]; c = J[3]; d = J[4]; } else if (f == 1){ a = J[5]; b = J[6]; c = J[7]; d = J[8]; }
@@ -779,11 +902,18 @@ void main(){
     else { a = J[17]; b = J[18]; c = J[19]; d = J[20]; }
     ao *= bone(vP, broad, a, b, .0085) * bone(vP, broad, b, c, .008) * bone(vP, broad, c, d, .0075);
     sh = min(sh, min(shade(vP, a, b, .0085), min(shade(vP, b, c, .008), shade(vP, c, d, .007))));
-    float on = f == 0 ? lit[0] : f == 1 ? lit[1] : f == 2 ? lit[2] : f == 3 ? lit[3] : lit[4];
-    glow = max(glow, on * (1. - smoothstep(.003, .019, length(vP - d))));
+    vec3 ab = normalize(b - a), bc = normalize(c - b), cd = normalize(d - c); // creases flatten and the skin pales over a bent joint
+    taut = max(taut, max(smoothstep(.06, .6, 1. - dot(ab, bc)) * (1. - smoothstep(.006, .014, length(vP - b))), smoothstep(.06, .6, 1. - dot(bc, cd)) * (1. - smoothstep(.005, .011, length(vP - c)))));
+    if (f > 0){ // the cords on the back of the hand stand out as a finger is raised
+      vec3 h = a - J[0]; float t = clamp(dot(vP - J[0], h) / dot(h, h), 0., 1.), off = length(vP - J[0] - h * t);
+      cord = max(cord, smoothstep(-.35, .35, dot(ab, normalize(cross(J[5] - J[0], J[17] - J[0])) * side)) * (1. - smoothstep(.006, .02, off)) * smoothstep(.1, .5, t) * (1. - smoothstep(.9, 1.15, dot(vP - J[0], h) / dot(h, h))));
+    }
+    tips = max(tips, 1. - smoothstep(.003, .019, length(vP - d)));
   }
   ao *= bone(vP, broad, J[0], J[9], .016) * bone(vP, broad, J[0], J[17], .014);
-  vec3 albedo = tex.rgb * tex.rgb;
+  slope *= (1. - .72 * taut) * (1. + 1.3 * cord); hollow = mix(hollow, 1., .6 * taut);
+  n = normalize(broad - T * slope.x - B * slope.y);
+  vec3 albedo = tex.rgb * tex.rgb * mix(vec3(1.), vec3(1.13, 1.16, 1.16), taut * (1. - nail));
   // Light goes into the skin and comes out redder and a little further on: the
   // red ignores the fine relief and reaches past the edge of the shade.
   float nl = dot(n, light), nb = dot(broad, light), nv = max(dot(n, v), .02);
@@ -791,7 +921,7 @@ void main(){
   vec3 shadow = mix(vec3(.2, .09, .07), vec3(1.), pow(vec3(sh), vec3(.75, 1., 1.1)));
   float sky = .5 + .5 * n.y;
   vec3 around = mix(vec3(.2, .135, .1), vec3(.33, .33, .38), sky) * ao; // the drum below, the room above
-  vec3 col = albedo * (soak * shadow * vec3(1.62, 1.5, 1.38) + around) * mix(vec3(.62, .42, .36), vec3(1.), ao) * mix(vec3(.72, .56, .5), vec3(1.), hollow);
+  vec3 col = albedo * (soak * shadow * vec3(1.62, 1.5, 1.38) + around) * mix(vec3(.69, .51, .45), vec3(1.), ao) * mix(vec3(.72, .56, .5), vec3(1.), hollow);
   vec3 hv = normalize(light + v); float nh = max(dot(n, hv), 0.), lh = max(dot(light, hv), 0.), up = max(nl, 0.);
   float f0 = mix(.028, .045, nail), bounce = f0 + (1. - f0) * pow(1. - lh, 5.);
   float spec = mix(.75 * shine(nh, nv, up, .56) + .25 * shine(nh, nv, up, .36), shine(nh, nv, up, .36), nail);
@@ -799,7 +929,7 @@ void main(){
   // The room mirrored at grazing angles, and in the nails.
   vec3 m = reflect(-v, n); float window = smoothstep(.45, .8, dot(m, normalize(light + vec3(0., .5, 0.))));
   col += (vec3(.2, .17, .17) * pow(1. - nv, 4.) * (.4 + .6 * sky) + nail * vec3(.05, .05, .053) * window) * ao * hollow;
-  col = mix(col, col * vec3(1.7, .72, .3) + vec3(.34, .07, .0), glow * .85);
+  col = mix(col, col * vec3(1.7, .72, .3) + vec3(.34, .07, .0), vLit * tips * .85);
   col = col * (1. + col * .12) / (1. + col * .3); // bright spots ease off instead of cutting out
   float alpha = 1. - smoothstep(.028, .061, vArm); // fades out along the forearm
   gl_FragColor = vec4(pow(clamp(col, 0., 1.), vec3(1. / 2.2)) * alpha, alpha);
@@ -889,8 +1019,11 @@ void main(){
   vec3 col = pow(photoColor, vec3(2.2)) * vec3(.78, .64, .56);
   col *= 1. + .16 * (noise(p / .009) - .5) + .10 * (noise(p / .0032) - .5) + .07 * (noise(p / .0011) - .5); // never quite one colour
   col *= mix(vec3(1.), vec3(.99, .74, .70), clamp(red, 0., 1.) * .55) * mix(vec3(1.), vec3(1.03, .78, .74), tip * .6 * bare);
-  col *= mix(vec3(1.), vec3(.74, .87, .95), vein * .45) * mix(vec3(1.), vec3(.82, .68, .62), (1. - clamp(hollow, 0., 1.)) * .55);
-  vec3 plate = mix(mix(vec3(.44, .225, .165), vec3(.50, .30, .235), moon), vec3(.60, .47, .36), white);
+  col *= mix(vec3(1.), vec3(.74, .87, .95), vein * .45) * mix(vec3(1.), vec3(.60, .46, .40), (1. - clamp(hollow, 0., 1.)) * .75);
+  float pale = max(smoothstep(.1, -.6, dot(n, back)), 0.);
+  col *= mix(vec3(.87, .82, .79), vec3(1.17, 1.15, 1.17), clamp(max(pale, tip * .75), 0., 1.)); // sun on the backs, not on the palms
+  col *= mix(vec3(1.), vec3(.70, .62, .60), clamp(red * .62, 0., 1.)); // darker over the joints
+  vec3 plate = mix(mix(vec3(.50, .275, .22), vec3(.58, .38, .32), moon), vec3(.60, .47, .36), white);
   col = mix(col, plate * (.94 + .12 * noise(p / .0013)), nail * .8);
   gl_FragColor = vec4(sqrt(clamp(col, 0., 1.)), 1.);
 }`.replace("NAIL_AT", "-.0064");
@@ -941,7 +1074,7 @@ void main(){
     let uvs = Array.from({ length: rawUv.length / 2 }, (_, i) => [rawUv[i * 2] / 65535, rawUv[i * 2 + 1] / 65535]);
     let faces = words(model.faces, Uint16Array), corners = words(model.corners, Uint16Array);
     const mean = (...L) => { const o = new Float32Array(SIZE); for (const [v, w] of L) for (let j = 0; j < SIZE; j++) o[j] += v[j] * w; return o; };
-    { // Catmull and Clark's way of rounding a mesh
+    for (let round = 0; round < 2; round++){ // Catmull and Clark's way of rounding a mesh, twice
       const n = verts.length, edges = new Map(), points = [], uvAt = new Map(), F = faces.length / 4;
       const sumFace = Array.from({ length: n }, () => []), sumEdge = Array.from({ length: n }, () => []);
       for (let f = 0; f < F; f++){
@@ -974,6 +1107,21 @@ void main(){
         for (let i = 0; i < 4; i++){ nf.push(q[i], ed[i], n + f, ed[(i + 3) % 4]); nc.push(t[i], et[i], centre, et[(i + 3) % 4]); }
       }
       verts = [...next, ...points, ...all]; faces = nf; corners = nc;
+    }
+    { // Fingers as they are: thicker at the joints, slimmer between them.
+      const P = model.joints.map(p => mul(p, 1e-5));
+      for (const v of verts) [1, 5, 9, 13, 17].forEach((f, i) => {
+        const own = v[3 + 6 + i * 3] * .5 + v[3 + 7 + i * 3] + v[3 + 8 + i * 3]; // how much it belongs to this finger
+        if (own < .05) return;
+        const p = [v[0], v[1], v[2]]; let best = null, along = 0, run = 0;
+        for (let m = 0; m < 3; m++){
+          const a = P[f + m], ab = sub(P[f + m + 1], a), t = clamp(dot(sub(p, a), ab) / dot(ab, ab), 0, 1), c = add(a, mul(ab, t)), off = sub(p, c);
+          if (!best || Math.hypot(...off) < Math.hypot(...best)){ best = off; along = m + t; }
+        }
+        const bump = (at, w) => Math.exp(-(((along - at) / w) ** 2)), thumb = !i;
+        const s = 1 + own * ((thumb ? .03 : .07) * bump(1, .17) + .035 * bump(2, .2) - .065 * bump(.5, .26) - .06 * bump(1.5, .24) - .05 * bump(2.45, .3) - (thumb ? 0 : .05) * bump(3, .25));
+        for (let j = 0; j < 3; j++) v[j] += best[j] * (s - 1);
+      });
     }
     const normals = verts.map(() => [0, 0, 0]), index = [], made = new Map(), out = { position: [], normal: [], uv: [], bones: [], weights: [] };
     for (let f = 0; f < faces.length; f += 4){
@@ -1118,7 +1266,7 @@ void main(){
       now.forEach((n, i) => {
         const r = rest.bones[i], long = i === 0 ? size * ARM : Math.hypot(...sub(n.b, n.a)) / Math.hypot(...sub(r.b, r.a)), flip = k === 0 ? -1 : 1;
         // As broad as the recorded hands: the model's are slimmer, most of all across the palm.
-        const thick = size * (i < 6 ? 1.1 : 1.14), wide = size * (i === 0 ? 1.16 : i < 6 ? 1.34 : 1.2) * flip;
+        const thick = size * (i === 0 ? 1.03 : i < 6 ? 1.1 : 1.06), wide = size * (i === 0 ? 1.08 : i < 6 ? 1.3 : 1.12) * flip;
         const M = [0, 1, 2].map(y => [0, 1, 2].map(x => n.d[y] * r.d[x] * long + n.t[y] * r.t[x] * thick + n.s[y] * r.s[x] * wide));
         M.forEach((row, y) => rows.push(...row, n.a[y] - dot(row, r.a)));
       });
@@ -1148,7 +1296,7 @@ void main(){
     }
 
     // Returns false when the plain drawing should be used instead.
-    function draw(target, w, h, hands, seen){
+    function draw(target, w, h, moments, seen){
       const { lits, playing } = seen;
 
       if (lost || !ready) return false;
@@ -1159,14 +1307,20 @@ void main(){
       if (scale < .45){ lost = true; return false; }
       size(w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       look(hand, seen); hand.v3("wrist", rest.out);
-      hands.forEach((P, k) => {
-        hand.v3("J[0]", P);
-        gl.uniform1fv(hand.loc("lit[0]"), new Float32Array(lits[k]));
-        gl.uniform4fv(hand.loc("bone[0]"), matrices(P, k));
+      // `moments`: both hands at a few times while the shutter is open. Together they blur what moves.
+      const parts = moments.map(hands => hands.map((P, k) => ({ P, bones: matrices(P, k) })));
+      gl.blendColor(0, 0, 0, 1 / parts.length);
+      for (const hands of parts){
+        const each = f => hands.forEach(({ P, bones }, k) => {
+          hand.v3("J[0]", P); gl.uniform1f(hand.loc("side"), BACK[k]);
+          gl.uniform1fv(hand.loc("lit[0]"), new Float32Array(lits[k])); gl.uniform4fv(hand.loc("bone[0]"), bones); hand.draw();
+        });
+        gl.clear(gl.DEPTH_BUFFER_BIT);
         // Depth first, so that where the wrist fades out its far side doesn't show through.
-        gl.colorMask(false, false, false, false); hand.draw();
-        gl.colorMask(true, true, true, true); hand.draw();
-      });
+        gl.colorMask(false, false, false, false); each();
+        gl.colorMask(true, true, true, true); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE); each();
+      }
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       target.drawImage(canvas, 0, 0, w, h);
       return true;
     }
@@ -1178,19 +1332,27 @@ void main(){
     let cam = [...VIEWS.front], last = null, drag = null, layers = null, layerKey = "", close = false, framed = null;
     // Two recordings of a stroke never match exactly: what differs when one takes
     // over from the other fades out after the landing instead of showing as a jump.
-    const carry = [null, null];
-    function smoothPose(k, m, before){
-      if (before && m.since < before.since){
-        carry[k] = null;
-        if (before.next && before.next === m.prev){
-          const was = pose(k, { ...before, since: before.beat, until: 0 }), is = pose(k, { ...m, since: 0, until: m.beat });
-          carry[k] = { off: was.map((p, j) => sub(p, is[j])), time: Math.min(.12, .8 * m.beat) };
-        }
+    const carry = [null, null], seeds = [[.5, .5], [.5, .5]];
+    // No two strokes are quite alike: each gets a number of its own.
+    function follow(k, m, before){
+      if (!before || m.since >= before.since) return;
+      seeds[k] = [seeds[k][1], Math.random()]; carry[k] = null;
+      if (before.next && before.next === m.prev){
+        const was = pose(k, { ...before, since: before.beat, until: 0 }), is = pose(k, { ...m, since: 0, until: m.beat });
+        carry[k] = { off: was.map((p, j) => sub(p, is[j])), time: Math.min(.12, .8 * m.beat) };
       }
-      const P = pose(k, m), c = carry[k];
+    }
+    function smoothPose(k, m){
+      const P = pose(k, { ...m, vary: seeds[k][1] }), c = carry[k];
       if (!c || m.since >= c.time) return P;
       const left = 1 - ease(m.since / c.time);
       return P.map((p, j) => add(p, mul(c.off[j], left)));
+    }
+    // The hand at `m`, landing a hair to one side or the other each time.
+    function living(k, m){
+      const d = DATA.drums[k], [a, b] = seeds[k], go = m.next ? ease(m.since / m.beat) : 0, spot = s => add(mul(d.u, Math.cos(s * 99) * .0011), mul(d.w, Math.sin(s * 99) * .0011));
+      const off = k || /Ti|Te|Re|Ki/.test((m.prev || "") + (m.next || "")) ? [0, 0, 0] : add(mul(spot(a), 1 - go), mul(spot(b), go));
+      return alive(k, smoothPose(k, m), m).map(p => add(p, off));
     }
     const skin = createSkin(() => { if (last) draw(last); });
 
@@ -1203,6 +1365,7 @@ void main(){
       playing.push(...joints(name, k, DATA.pre));
       for (let i = 0; i < DATA.clips[name][k].length; i += 3) playing.push(...[4, 8, 12, 16, 20].map(j => joints(name, k, i)[j])); // lifted too
     }
+    for (const k of ["Dha", "Ki"]) for (const until of [.1, .14, .18]) playing.push(...bayan({ prev: "Dha", next: k, since: .34 - until, until, beat: .34, vary: 1 }).slice(1));
     function fitted(w, h){
       const [yaw, pitch, dist, mid] = cam, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), sc = Math.min(w / 1150, h / 800) * 1400 * LENS;
       if (close){
@@ -1263,7 +1426,8 @@ void main(){
         });
       }
 
-      const hands = [0, 1].map(k => alive(k, smoothPose(k, moves[k], before && before[k]), moves[k]));
+      if (before !== moves) for (const k of [0, 1]) follow(k, moves[k], before && before[k]);
+      const hands = [0, 1].map(k => living(k, moves[k]));
       const eye = mul([sy * cp, sp, cy * cp], dist), light = unit([-.45 * cy + .42 * sy, .9, .45 * sy + .42 * cy]), seen = { eye, cam, sc, cx, mid, light };
       const order = [0, 1].sort((a, b) => pr(DATA.drums[b].c)[2] - pr(DATA.drums[a].c)[2]);
       for (const k of order) drawDrum(k);
@@ -1304,7 +1468,11 @@ void main(){
       // Hands: every part sorted far to near.
       const items = [];
       const lits = [0, 1].map(k => [4, 8, 12, 16, 20].map(tip => glow(moves[k], k, tip)));
-      const smooth = !!skin && skin.draw(g, w, h, hands, { ...seen, lits, playing: moves !== before });
+            // As much of the last moments as a camera would catch, in steps too small to tell apart.
+      const SHUTTER = .009, ago = t => [0, 1].map(k => living(k, { ...moves[k], since: Math.max(0, moves[k].since - t), until: moves[k].until + Math.min(t, moves[k].since) }));
+      const start = moves === before ? hands : ago(SHUTTER), path2 = Math.max(...hands.flatMap((P, k) => P.map((p, j) => { const a = pr(p), b = pr(start[k][j]); return Math.hypot(a[0] - b[0], a[1] - b[1]); })));
+      const count = clamp(Math.ceil(path2 / 3), 1, BLUR), moments = Array.from({ length: count }, (_, i) => i ? ago(SHUTTER * i / (count - 1 || 1)) : hands);
+      const smooth = !!skin && skin.draw(g, w, h, moments, { ...seen, lits, playing: moves !== before });
       if (smooth){
         hands.forEach((P, k) => lits[k].forEach((lit, i) => { if (lit > 0) paintHalo(g, pr(P[4 + 4 * i]), lit); }));
         return;
