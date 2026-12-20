@@ -921,7 +921,7 @@
     if (!handsLoading){
       handsLoading = new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.41.0";
+        s.src = "hand-view.js?v=1.42.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);

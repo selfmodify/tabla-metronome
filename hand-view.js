@@ -1185,8 +1185,11 @@ void main(){
     if (!gl || !gl.getExtension("OES_standard_derivatives") || gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) < 96) return null;
     const precision = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
     if (!precision || precision.precision < 23) return null;
-    let scale = 1, slow = 0, lastTime = 0, lost = false, ready = false, hand, shadow, rest, span;
+    let scale = 1, slow = 0, lastTime = 0, lost = false, ready = false, late = false, shown = 0, hand, shadow, rest, span;
     canvas.addEventListener("webglcontextlost", () => { lost = true; });
+    // Until the hands are here only the drums show; the plain drawing takes over if they fail or are very late.
+    const fail = () => { lost = true; onReady(); };
+    setTimeout(() => { if (!ready && !lost){ late = true; onReady(); } }, 10000);
 
     // The program compiles in the background, where the browser can do that.
     const background = gl.getExtension("KHR_parallel_shader_compile");
@@ -1271,14 +1274,18 @@ void main(){
           gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
           bake(m, rest, build(baking, { position: [m.position, 3], normal: [m.normal, 3], uv: [m.uv, 2] }, m.index));
           shadow = build(shading, { spot: [[-1, -1, 1, -1, 1, 1, -1, 1], 2] }, [0, 1, 2, 0, 2, 3]);
-          ready = true; onReady();
+          ready = true; shown = performance.now();
+          (function fadeIn(){ onReady(); if (performance.now() - shown < FADE) requestAnimationFrame(fadeIn); })();
 
-        } catch (e) { console.error("The 3D hands could not be set up", e); lost = true; }
+        } catch (e) { console.error("The 3D hands could not be set up", e); fail(); }
       };
+      image.onerror = fail;
       image.src = window.HAND_MODEL.skin;
     };
+    script.onerror = fail;
     document.head.appendChild(script);
 
+    const FADE = 250; // ms
     const ARM = 1.8; // the model's forearm is short: this much longer
     // One 3x4 matrix per bone, as rows.
     function matrices(P, k){
@@ -1345,7 +1352,7 @@ void main(){
       target.drawImage(canvas, 0, 0, w, h);
       return true;
     }
-    return { draw, shade };
+    return { draw, shade, waiting: () => !ready && !lost && !late, opacity: () => lost || !ready ? 1 : clamp((performance.now() - shown) / FADE, .02, 1) };
   }
 
   function create(canvas){
@@ -1451,7 +1458,9 @@ void main(){
       const hands = [0, 1].map(k => living(k, moves[k]));
       const eye = mul([sy * cp, sp, cy * cp], dist), light = unit([-.45 * cy + .42 * sy, .9, .45 * sy + .42 * cy]), seen = { eye, cam, sc, cx, mid, light };
       const order = [0, 1].sort((a, b) => pr(DATA.drums[b].c)[2] - pr(DATA.drums[a].c)[2]);
+      const waiting = !!skin && skin.waiting(), opacity = skin ? skin.opacity() : 1;
       for (const k of order) drawDrum(k);
+      if (waiting) return;
 
       function drawDrum(k){
         const d = DATA.drums[k];
@@ -1469,7 +1478,8 @@ void main(){
           }
           g.globalAlpha = 1;
         }
-        if (!skin || !skin.shade(g, w, h, hands[k], d, seen)){
+        g.globalAlpha = opacity;
+        if (!waiting && (!skin || !skin.shade(g, w, h, hands[k], d, seen))){
           // Shadows, as one shape so that overlapping fingers don't darken it.
           for (const [grow, alpha] of [[1.5, .1], [1, .2]]){
             g.beginPath();
@@ -1493,11 +1503,14 @@ void main(){
       const SHUTTER = .009, ago = t => [0, 1].map(k => living(k, { ...moves[k], since: Math.max(0, moves[k].since - t), until: moves[k].until + Math.min(t, moves[k].since) }));
       const start = moves === before ? hands : ago(SHUTTER), path2 = Math.max(...hands.flatMap((P, k) => P.map((p, j) => { const a = pr(p), b = pr(start[k][j]); return Math.hypot(a[0] - b[0], a[1] - b[1]); })));
       const count = clamp(Math.ceil(path2 / 3), 1, BLUR), moments = Array.from({ length: count }, (_, i) => i ? ago(SHUTTER * i / (count - 1 || 1)) : hands);
+      g.globalAlpha = opacity;
       const smooth = !!skin && skin.draw(g, w, h, moments, { ...seen, lits, playing: moves !== before });
       if (smooth){
         hands.forEach((P, k) => lits[k].forEach((lit, i) => { if (lit > 0) paintHalo(g, pr(P[4 + 4 * i]), lit); }));
+        g.globalAlpha = 1;
         return;
       }
+      g.globalAlpha = 1;
       hands.forEach((P, k) => {
         const depth = L => L.reduce((s, p) => s + pr(p)[2], 0) / L.length;
         items.push({ z: depth([0, 1, 5, 9, 13, 17].map(j => P[j])), paint: () => paintPalm(g, pr, P, k, eye) });
