@@ -363,7 +363,7 @@
   // often run over two beats ("NageDhin Dhinagina"). `unit`: the time between
   // the last bols in the recording; `hands`: what hand-view.js calls each bol.
   // Where that time is longer than `slowest`, only the first two strokes come from
-  // the recording.
+  // the recording. Each rings on until the next (ringOn), however slow.
   const PHRASES = {
     DhinDhinagina: { bols: ["Dhin", "Dhin", "Na", "Ge", "Na"], hands: ["Dhin1", "Dhin2"], slowest: 0.3, takes: [
       { name: "DhinDhinagina", unit: 0.279, starts: [0.001, 0.55, 0.814, 1.102, 1.384] },
@@ -384,7 +384,10 @@
       const decoder = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
       Object.entries(window.TABLA_SOUNDS).forEach(([stroke, base64]) => {
         const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-        decoder.decodeAudioData(bytes.buffer, buffer => { strokeBuffers[stroke] = buffer; },
+        decoder.decodeAudioData(bytes.buffer, buffer => {
+          if (RUNS[stroke] && RUNS[stroke].whole) RUNS[stroke].rings = RUNS[stroke].starts.map((_, i) => ringOn(buffer, RUNS[stroke].starts, i));
+          strokeBuffers[stroke] = buffer;
+        },
           e => console.error(`Could not decode the recording of ${stroke}`, e));
       });
     };
@@ -392,6 +395,42 @@
   }
   if (document.readyState === "complete") loadStrokes();
   else window.addEventListener("load", loadStrokes);
+
+  // Bol `i` of a whole phrase, ringing on past where the recording has the next
+  // one, for when that comes later. The last moments before it, already touched
+  // by the fingers, are left out; the ones before those repeat in step with the
+  // sound's own waves, dying away as fast as the stroke was.
+  function ringOn(buffer, starts, i){
+    const rate = buffer.sampleRate, all = buffer.getChannelData(0), n = s => Math.round(s * rate);
+    const from = n(starts[i]), last = i === starts.length - 1;
+    const len = (last ? all.length : n(starts[i + 1])) - from;
+    const cut = len - n(0.04), blend = n(0.025), longest = Math.min(n(0.09), len - n(0.1));
+    const out = new Float32Array(last ? len : cut + n(1.3));
+    out.set(all.subarray(from, from + (last ? len : cut)));
+    if (!last){
+      const loudness = (a, b) => { let sum = 0; for (let j = a; j < b; j++) sum += out[j] * out[j]; return Math.sqrt(sum / (b - a)) + 1e-9; };
+      const open = cut - blend - longest, half = (cut - open) >> 1;
+      // How fast it dies away, per sample (30 to 45 dB a second; the first moments of a short one fade faster than the rest).
+      const decay = Math.min(45, Math.max(30, 20 * Math.log10(loudness(open, open + half) / loudness(open + half, cut)) * rate / half)) / rate * Math.LN10 / 20;
+      const even = out.slice(open, cut).map((x, j) => x * Math.exp(decay * (j - (cut - open)))); // as loud all through as at the end
+      let back = longest, best = -Infinity; // how far back it matches its end best
+      for (let lag = longest >> 1; lag <= longest; lag++){
+        let match = 0, power = 1e-9;
+        for (let j = even.length - blend; j < even.length; j++){ match += even[j] * even[j - lag]; power += even[j - lag] ** 2; }
+        if (match / Math.sqrt(power) > best){ best = match / Math.sqrt(power); back = lag; }
+      }
+      const loop = even.slice(even.length - back);
+      for (let j = 0; j < blend; j++){ // its end runs into its start
+        const k = back - blend + j, t = (j + 1) / blend;
+        loop[k] = loop[k] * (1 - t) + even[even.length - blend - back + j] * t;
+      }
+      for (let j = cut - blend; j < out.length; j++)
+        out[j] = loop[(((j - cut) % back) + back) % back] * Math.exp(-decay * (j - cut)) * Math.min(1, (out.length - j) / n(0.05));
+    }
+    const ring = new AudioBuffer({ length: out.length, sampleRate: rate });
+    ring.copyToChannel(out, 0);
+    return ring;
+  }
 
   // Returns false if this bol has no recording (yet).
   function playRecorded(bol, accent, time){
@@ -420,14 +459,17 @@
 
   // Bol `i` of a recorded phrase. Returns false if it isn't loaded.
   function playRunBol({ name, i }, accent, time){
-    const buffer = strokeBuffers[name], { bols, starts } = RUNS[name];
+    const { bols, starts, rings } = RUNS[name], buffer = rings ? rings[i] : strokeBuffers[name];
     if (!buffer) return false;
     const source = audioCtx.createBufferSource(), fade = audioCtx.createGain(), gain = audioCtx.createGain();
-    const length = (starts[i + 1] || buffer.duration) - starts[i];
+    const start = rings ? 0 : starts[i], length = rings ? buffer.duration : (starts[i + 1] || buffer.duration) - start;
     const level = accent === "sam" ? 0.95 : accent === "tali" ? 0.84 : 0.76;
     // Each bol of a whole phrase was recorded with the ones before still ringing.
     if (RUNS[name].whole) ringing = ringing.filter(r => {
       if (r.run !== name) return true;
+      // In TiNaKiNa the Na rings on through the Ki, which is on the other drum;
+      // the recording of the Ki has too little of it left.
+      if (bols[i] === "Ki" && r.drums.every(d => d === "dayan")) return true;
       r.gain.gain.setTargetAtTime(0, time, 0.008);
       return false;
     });
@@ -437,7 +479,7 @@
     fade.gain.setValueAtTime(1, time + length - 0.012);
     fade.gain.linearRampToValueAtTime(0, time + length);
     source.connect(fade).connect(gain).connect(masterGain);
-    source.start(time, starts[i], length);
+    source.start(time, start, length);
     ringing.push({ gain, level, drums: STROKE_DRUMS[bols[i]] || ["dayan"], end: time + length, run: name });
     return true;
   }
@@ -995,7 +1037,7 @@
       const calm = ()=> setTimeout(()=>{ scheduleAhead = SCHEDULE_AHEAD; }, 4000);
       handsLoading = new Promise(resolve => setTimeout(resolve, 3 * LOOKAHEAD_MS)).then(()=> new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.48.0";
+        s.src = "hand-view.js?v=1.49.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);

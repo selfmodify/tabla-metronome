@@ -36,6 +36,13 @@
     for (const d of DATA.drums) for (const key of ["c", "n", "u", "w", "spot"]) d[key] = level(d[key]);
     DATA.rest.forEach(turn);
     for (const set of [DATA.clips, FLOW]) for (const hands of Object.values(set)) for (const list of hands) (list || []).forEach(t => t.v ? t.v.forEach(turn) : turn(t));
+    // The dayan's black spot is in the middle of its head; it was tracked 6 mm off.
+    // The right hand moves with it, to strike the same places around the spot.
+    const { c, spot, n } = DATA.drums[0], off = c.map((x, i) => x - spot[i]), up = off.reduce((s, x, i) => s + x * n[i], 0);
+    const shift = v => { for (let i = 0; i < v.length; i++) v[i] += (off[i % 3] - up * n[i % 3]) * 1e4; };
+    DATA.drums[0].spot = [...c];
+    shift(DATA.rest[0]);
+    for (const list of new Set([DATA.clips, FLOW].flatMap(set => Object.values(set).map(hands => hands[0])))) (list || []).forEach(t => t.v ? t.v.forEach(shift) : shift(t));
   }
   // Strokes that start or end near enough to Dha to share its transitions.
   const LIKE = [{ Na: "Dha", Tin: "Dha", Dhin: "Dha", Tun: "Dha" }, { Ghe: "Dha", Dhin: "Dha" }];
@@ -634,6 +641,9 @@
     }
     for (const k of [0, 1]){ // waiting, the fingers lie on the skin
       const P = points(DATA.rest[k]);
+      // The left pointer was tracked out of its own reach, past the middle
+      // finger: it lies beside that one, bent alike and a little shorter.
+      if (k) for (const m of [1, 2, 3]) P[5 + m] = add(P[5], mul(sub(P[9 + m], P[9]), .88));
       for (const j of [8, 12, 16, 20]) P[j] = onSkin(P[j], DATA.drums[k]);
       DATA.rest[k] = P.flat().map(x => x * 1e4);
     }
@@ -744,8 +754,15 @@
       if (flat) straight(base, tip, LENGTHS[k][i], n).forEach((p, m) => { J[m] = mix([J[m]], [p], flat)[0]; });
       // The right pointer plays with only a slight curve.
       if (!k && i === 1) for (const m of [0, 1]) J[m] = mix([J[m]], [add(base, mul(sub(J[2], base), m ? .767 : .478))], .6)[0];
-      // A finger held out of reach of its own length keeps its place on the drum.
-      J.forEach((p, m) => { out[f + 1 + m] = add(p, mul(sub(tip, J[2]), (m + 1) / 3 * (1 - flat))); });
+      // A finger held out of reach of its own length keeps its place on the drum,
+      // but the left pointer, reaching out alone, would look longer than the middle one.
+      J.forEach((p, m) => { out[f + 1 + m] = k && i === 1 ? p : add(p, mul(sub(tip, J[2]), (m + 1) / 3 * (1 - flat))); });
+      // Halfway between bent and flat, a finger keeps its length.
+      if (k && flat > 0 && flat < 1){
+        for (const m of [0, 1, 2]) out[f + 1 + m] = add(out[f + m], mul(unit(sub(J[m], m ? J[m - 1] : base)), LENGTHS[k][i][m]));
+        const up = Math.max(0, Math.min(TOUCH, height(tip, d)) - height(out[t], d)); // not through the skin
+        for (const m of [0, 1, 2]) out[f + 1 + m] = add(out[f + 1 + m], mul(n, up * (m + 1) / 3));
+      }
       if (struck){ // pressed flat: the last joint gives way towards the drum
         const press = (1 - flat) * Math.min(1, since / .016) * Math.exp(-since / .07) * room, give = Math.max(0, height(out[f + 2], d) - .009);
         out[f + 2] = add(out[f + 2], mul(n, -press * Math.min(.0026, give))); out[f + 1] = add(out[f + 1], mul(n, -press * .0011));
