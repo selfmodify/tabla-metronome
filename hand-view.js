@@ -1477,15 +1477,36 @@ void main(){
         const d = DATA.drums[k];
         g.drawImage(layers[k], 0, 0);
         g.save(); path(ring(d, d.c, d.r)); g.clip();
-        // A ring spreads from where each finger landed.
-        const { prev, since } = moves[k];
-        const clip = prev && BOLS[prev] && BOLS[prev][k];
-        if (clip && since < .4){
-          const P = joints(clip, k, DATA.pre), tips = HIT[clip][k];
+        // Where the fingers of a bol land on the skin: under the pads.
+        const { prev, next, since, until, beat } = moves[k];
+        const landings = bol => {
+          const clip = bol && BOLS[bol] && BOLS[bol][k];
+          if (!clip) return [];
+          const P = joints(clip, k, DATA.pre);
+          return HIT[clip][k].map(t => add(mul(P[t], .7), mul(P[t - 1], .3))).map(p => sub(p, mul(d.n, height(p, d))));
+        };
+        // The skin glows there as they come down, most as they land, and then fades.
+        const shineAt = (spots, lit) => {
+          if (lit <= 0) return;
+          const R = spots.length > 1 ? .021 : .027; // smaller when several fingers land
+          for (const c of spots){
+            const [x, y] = pr(c), a = pr(add(c, mul(d.u, R))), b = pr(add(c, mul(d.w, R)));
+            g.save(); g.transform(a[0] - x, a[1] - y, b[0] - x, b[1] - y, x, y);
+            const light = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+            light.addColorStop(0, `rgba(255,120,20,${.95 * lit})`); light.addColorStop(.45, `rgba(255,140,30,${.7 * lit})`); light.addColorStop(1, "rgba(255,160,50,0)");
+            g.fillStyle = light; g.beginPath(); g.arc(0, 0, 1, 0, TAU); g.fill(); g.restore();
+          }
+        };
+        const FALL = Math.min(.14, beat * .5), LINGER = .55;
+        const struck = since < LINGER ? landings(prev) : [];
+        shineAt(struck, 1 - ease(since / LINGER));
+        if (next && until < FALL) shineAt(landings(next), .6 * (1 - until / FALL));
+        // A ring spreads from each.
+        if (since < .4){
           g.strokeStyle = "#e0702a"; g.globalAlpha = 1 - since / .4;
-          for (const p of tips.map(t => add(mul(P[t], .7), mul(P[t - 1], .3)))){ // under the pad; smaller when several fingers land
-            path(ring(d, sub(p, mul(d.n, height(p, d))), .01 + since * (tips.length > 1 ? .05 : .14)));
-            g.lineWidth = (tips.length > 1 ? .0022 : .0032) * pr(p)[3]; g.stroke();
+          for (const c of struck){
+            path(ring(d, c, .01 + since * (struck.length > 1 ? .05 : .14)));
+            g.lineWidth = (struck.length > 1 ? .0022 : .0032) * pr(c)[3]; g.stroke();
           }
           g.globalAlpha = 1;
         }
