@@ -1309,6 +1309,17 @@
   let kFinished = false;
   let kWait = null;        // after a piece that lands on sam: { step, sec, plan } shown while the theka plays to the next sam
   let themeBetween = localStorage.getItem("tablaKaydaThemeBetween") !== "false";
+  // Tukras: play the theka after each landing, or start the next round on the
+  // landing sam itself.
+  let thekaBetween = localStorage.getItem("tablaTukraThekaBetween") !== "false";
+  const thekaBetweenCb = document.getElementById("tukraThekaBetween");
+  thekaBetweenCb.checked = thekaBetween;
+  thekaBetweenCb.addEventListener("change", ()=>{
+    thekaBetween = thekaBetweenCb.checked;
+    localStorage.setItem("tablaTukraThekaBetween", thekaBetween);
+    thekaBetweenCb.blur(); // so Space goes back to Start/Stop
+    if (kayda) renderKaydaStatus(kShown);
+  });
   const themeBetweenCb = document.getElementById("kaydaThemeBetween");
   themeBetweenCb.checked = themeBetween;
   themeBetweenCb.addEventListener("change", ()=>{
@@ -1562,6 +1573,10 @@
     if (!kayda || !kPlan.length) return null;
     if (beatNumber === 0){
       kWait = null;
+      // No theka between repeats: the next round's first bol takes the place
+      // of the landing. With a switch queued, the landing is played.
+      if (!thekaBetween && !kPending && kPlan.loop && isTukraSet(kayda) && kPos.beat > 0 &&
+          kPos.beat === kayda.sections[kPlan[kPos.step].sec].beats.length - 1) kPos = { step: kPos.step, beat: 0 };
       // Switch only between steps, so a piece landing on this sam keeps its
       // final beat; the switch then happens at the following sam.
       if (kPending && kPos.beat === 0){ kPlan = kPending.plan; kPos = { step: kPending.step, beat: 0 }; kPending = null; }
@@ -1887,7 +1902,7 @@
     } else if (k && k.rest){
       html = `<b>${k.plan[k.step].label}</b> <span class="dim">· theka, then ${k.plan.loop ? "again" : nextOf(k.plan, k.step)} on sam</span>`;
     } else if (k && k.plan.loop){
-      const hint = isTukraSet(kayda) ? "repeats after the theka — pick another tukra to switch" : "repeating — turn off Repeat section to go on";
+      const hint = isTukraSet(kayda) ? `repeats ${thekaBetween ? "after the theka" : "without a break"} — pick another tukra to switch` : "repeating — turn off Repeat section to go on";
       html = `<b>${k.plan[k.step].label}</b> <span class="dim">· ${hint}</span>`;
     } else if (k){
       html = `<b>${k.plan[k.step].label}</b> <span class="dim">· next: ${nextOf(k.plan, k.step)}</span>`;
@@ -2107,6 +2122,7 @@
     const what = tukras ? "tukra" : "variation";
     kEls.sub.textContent = `${taalName}${tempo} · ${n} ${what}${n === 1 ? "" : "s"}`;
     themeBetweenCb.closest("label").hidden = tukras; // no theme in a set of tukras
+    thekaBetweenCb.closest("label").hidden = !tukras;
     timesSel.closest("label").hidden = tukras || !k.sections.some(s => s.type === "variation");
     pairsCb.closest("label").hidden = !k.sections.some(s => strokesFor(s).some(strokes => strokes && strokes.some(b => b.pair)));
     kEls.loaded.classList.remove("is-none");
