@@ -783,7 +783,8 @@
   // How brightly a fingertip is lit (0 to 1): as it lands, then fading before
   // the hand's next stroke.
   function glow({ prev, next, since, until, beat }, k, tip){
-    const lands = bol => !!bol && !!BOLS[bol] && !!BOLS[bol][k] && HIT[BOLS[bol][k]][k].includes(tip);
+    // In a Ghe the ring finger strikes along with the middle one.
+    const lands = bol => { const hits = bol && BOLS[bol] && BOLS[bol][k] ? HIT[BOLS[bol][k]][k] : []; return hits.includes(tip) || k === 1 && tip === 16 && hits.includes(12); };
     return Math.max(lands(prev) ? 1 - since / Math.min(.4, .75 * beat) : 0, lands(next) ? 1 - until / Math.min(.06, .25 * beat) : 0, 0);
   }
 
