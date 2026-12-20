@@ -1355,7 +1355,16 @@ void main(){
     return { draw, shade, waiting: () => !ready && !lost && !late, opacity: () => lost || !ready ? 1 : clamp((performance.now() - shown) / FADE, .02, 1) };
   }
 
-  function create(canvas){
+  // Every view shares one set of 3D hands: they take a moment to set up.
+  let skinShared; const skinListeners = new Set();
+  function sharedSkin(listener){
+    skinListeners.add(listener);
+    if (skinShared === undefined) skinShared = createSkin(() => skinListeners.forEach(f => f()));
+    return skinShared;
+  }
+
+  // `film`: { w, h } to draw single pictures of the bayan, with nothing carried over from one to the next.
+  function create(canvas, film){
     const g = canvas.getContext("2d");
     let cam = [...VIEWS.front], last = null, drag = null, layers = null, layerKey = "", close = false, framed = null;
     // Two recordings of a stroke never match exactly: what differs when one takes
@@ -1382,14 +1391,15 @@ void main(){
       const off = k || /Ti|Te|Re|Ki/.test((m.prev || "") + (m.next || "")) ? [0, 0, 0] : add(mul(spot(a), 1 - go), mul(spot(b), go));
       return alive(k, smoothPose(k, m), m).map(p => add(p, off));
     }
-    const skin = createSkin(() => { if (last) draw(last); });
+    const onSkin = () => { if (last) draw(last); }, skin = sharedSkin(onSkin);
 
     // The view, from far enough back for both drums to fit in the picture.
     const corners = DATA.drums.flatMap((d, k) => [[0, 1.1], [.1, k ? 1.22 : 1.45], [k ? .22 : .25, k ? 1.1 : 1.5]].flatMap(([l, r]) =>
       Array.from({ length: 16 }, (_, i) => add(add(d.c, mul(d.n, -l)), add(mul(d.u, d.r * r * Math.cos(i * Math.PI / 8)), mul(d.w, d.r * r * Math.sin(i * Math.PI / 8)))))));
     // The close view instead frames the drum heads and everywhere the hands go.
-    const playing = DATA.drums.flatMap(d => Array.from({ length: 24 }, (_, i) => add(d.c, add(mul(d.u, d.r * 1.12 * Math.cos(i * Math.PI / 12)), mul(d.w, d.r * 1.12 * Math.sin(i * Math.PI / 12))))));
-    for (const [name, clip] of Object.entries(HIT)) for (const k of [0, 1]) if (clip[k].length){
+    const framedHands = film ? [1] : [0, 1];
+    const playing = framedHands.map(k => DATA.drums[k]).flatMap(d => Array.from({ length: 24 }, (_, i) => add(d.c, add(mul(d.u, d.r * 1.12 * Math.cos(i * Math.PI / 12)), mul(d.w, d.r * 1.12 * Math.sin(i * Math.PI / 12))))));
+    for (const [name, clip] of Object.entries(HIT)) for (const k of framedHands) if (clip[k].length){
       playing.push(...joints(name, k, DATA.pre));
       for (let i = 0; i < DATA.clips[name][k].length; i += 3) playing.push(...[4, 8, 12, 16, 20].map(j => joints(name, k, i)[j])); // lifted too
     }
@@ -1422,7 +1432,7 @@ void main(){
     function draw(moves){
       const before = last;
       last = moves;
-      const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      const r = film ? { width: film.w, height: film.h } : canvas.getBoundingClientRect(), dpr = film ? 1 : window.devicePixelRatio || 1;
       const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
       if (!w || !h) return;
       if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
@@ -1454,7 +1464,7 @@ void main(){
         });
       }
 
-      if (before !== moves) for (const k of [0, 1]) follow(k, moves[k], before && before[k]);
+      if (!film && before !== moves) for (const k of [0, 1]) follow(k, moves[k], before && before[k]);
       const hands = [0, 1].map(k => living(k, moves[k]));
       const eye = mul([sy * cp, sp, cy * cp], dist), light = unit([-.45 * cy + .42 * sy, .9, .45 * sy + .42 * cy]), seen = { eye, cam, sc, cx, mid, light };
       const order = [0, 1].sort((a, b) => pr(DATA.drums[b].c)[2] - pr(DATA.drums[a].c)[2]);
@@ -1504,7 +1514,7 @@ void main(){
       const start = moves === before ? hands : ago(SHUTTER), path2 = Math.max(...hands.flatMap((P, k) => P.map((p, j) => { const a = pr(p), b = pr(start[k][j]); return Math.hypot(a[0] - b[0], a[1] - b[1]); })));
       const count = clamp(Math.ceil(path2 / 3), 1, BLUR), moments = Array.from({ length: count }, (_, i) => i ? ago(SHUTTER * i / (count - 1 || 1)) : hands);
       g.globalAlpha = opacity;
-      const smooth = !!skin && skin.draw(g, w, h, moments, { ...seen, lits, playing: moves !== before });
+      const smooth = !!skin && skin.draw(g, w, h, moments, { ...seen, lits, playing: !film && moves !== before });
       if (smooth){
         hands.forEach((P, k) => lits[k].forEach((lit, i) => { if (lit > 0) paintHalo(g, pr(P[4 + 4 * i]), lit); }));
         g.globalAlpha = 1;
@@ -1537,8 +1547,35 @@ void main(){
       rest(){ draw([0, 1].map(() => ({ prev: null, next: null, since: 0, until: 1, beat: 1 }))); },
       view(name){ cam = [...VIEWS[name]]; redraw(); },
       close(on){ close = on; redraw(); },
-      knows: bol => !!BOLS[bol]
+      knows: bol => !!BOLS[bol],
+      settled: () => !skin || !skin.waiting() && skin.opacity() >= 1,
+      end(){ skinListeners.delete(onSkin); }
     };
+  }
+
+  // Two Ghes ("Ge") or two Kes ("Ki") played over and over, the usual way and as
+  // a pair: each a sheet of `count` pictures, `cols` to a row, `fps` a second.
+  // Drawn a few at a time so that nothing else has to wait.
+  async function film(bol, w, h){
+    const fps = 30, count = 48, cols = 8, GAP = .45, TURN = count / fps, pause = ms => new Promise(r => setTimeout(r, ms));
+    const canvas = document.createElement("canvas"), view = create(canvas, { w, h }), still = { prev: null, next: null, since: 0, until: 1, beat: 1 };
+    view.view("player"); view.close(true);
+    while (!view.settled()) await pause(50);
+    const sheets = [];
+    for (const [a, b] of [[bol, bol], [bol + 1, bol + 2]]){
+      const sheet = document.createElement("canvas"), g = sheet.getContext("2d");
+      sheet.width = w * cols; sheet.height = h * Math.ceil(count / cols);
+      let from = performance.now();
+      for (let i = 0; i < count; i++){
+        const t = i / fps, second = t >= GAP, since = second ? t - GAP : t, beat = second ? TURN - GAP : GAP;
+        view.draw([still, { prev: second ? b : a, next: second ? a : b, since, until: beat - since, beat }]);
+        g.drawImage(canvas, i % cols * w, Math.floor(i / cols) * h);
+        if (performance.now() - from > 8){ await pause(8); from = performance.now(); }
+      }
+      sheets.push(sheet);
+    }
+    view.end();
+    return { sheets, fps, count, cols, w, h, second: Math.round(GAP * fps) };
   }
 
   // Convex outline of projected points.
@@ -1556,5 +1593,5 @@ void main(){
     return [...half(P), ...half([...P].reverse())];
   }
 
-  window.HandView = { create };
+  window.HandView = { create, film };
 })();

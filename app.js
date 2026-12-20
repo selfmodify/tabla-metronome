@@ -95,7 +95,8 @@
   let elapsedAccum = 0;
 
   const LOOKAHEAD_MS = 25;
-  const SCHEDULE_AHEAD = 0.12;
+  const SCHEDULE_AHEAD = 0.12, SCHEDULE_BUSY = 0.8; // further ahead while something heavy loads
+  let scheduleAhead = SCHEDULE_AHEAD;
 
   // ---------- DOM refs ----------
   const taalSelector = document.getElementById("taalSelector");
@@ -719,11 +720,11 @@
 
   function scheduler(){
     // Once the kayda's final beat is scheduled, nothing more plays.
-    while (kEndTime === null && nextNoteTime < audioCtx.currentTime + SCHEDULE_AHEAD){
+    while (kEndTime === null && nextNoteTime < audioCtx.currentTime + scheduleAhead){
       scheduleNote(currentBeatNumber, nextNoteTime);
       advanceBeat();
     }
-    playKaydaStrokes(audioCtx.currentTime + SCHEDULE_AHEAD);
+    playKaydaStrokes(audioCtx.currentTime + scheduleAhead);
     timerID = setTimeout(scheduler, LOOKAHEAD_MS);
   }
 
@@ -919,13 +920,16 @@
 
   function loadHands(){
     if (!handsLoading){
-      handsLoading = new Promise((resolve, reject) => {
+      // Setting up the hands can hold the page up for a moment: have the next beats ready first.
+      scheduleAhead = SCHEDULE_BUSY;
+      const calm = ()=> setTimeout(()=>{ scheduleAhead = SCHEDULE_AHEAD; }, 4000);
+      handsLoading = new Promise(resolve => setTimeout(resolve, 3 * LOOKAHEAD_MS)).then(()=> new Promise((resolve, reject) => {
         const s = document.createElement("script");
-        s.src = "hand-view.js?v=1.42.0";
+        s.src = "hand-view.js?v=1.43.0";
         s.onload = resolve;
         s.onerror = () => { handsLoading = null; s.remove(); reject(new Error("hand-view.js didn't load")); };
         document.head.appendChild(s);
-      });
+      })).finally(calm);
     }
     return handsLoading;
   }
@@ -1462,8 +1466,11 @@
         cell.classList.add("has-pair");
         cell.tabIndex = 0;
         cell.setAttribute("role", "button");
-        cell.addEventListener("click", ()=> togglePair(sec, i));
-        cell.addEventListener("keydown", e => { if (e.key === "Enter") togglePair(sec, i); });
+        const show = ()=> showPairTip(cell, sec, i, strokes[i].find(s => s.pair && s.pair.beat === i).sounds[0]);
+        cell.addEventListener("click", ()=>{ togglePair(sec, i); show(); });
+        cell.addEventListener("keydown", e => { if (e.key === "Enter"){ togglePair(sec, i); show(); } });
+        cell.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") waitPairTip(show, 350); });
+        cell.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") waitPairTip(hidePairTip, 250); });
       }
       kEls.grid.appendChild(cell);
       return cell;
@@ -1481,9 +1488,84 @@
       const on = isPaired(sec, i);
       cell.classList.toggle("paired", on);
       cell.setAttribute("aria-pressed", on);
-      cell.title = on ? "Paired: pointer finger, then the others. Tap to play this one the usual way." : "Tap to play this pair with the pointer finger, then the others.";
+      cell.removeAttribute("title"); // the two ways are shown instead
+      cell.setAttribute("aria-description", on ? "Paired: pointer finger, then the others. Press to play this one the usual way." : "Press to play this pair with the pointer finger, then the others.");
     });
+    markPairTip();
   }
+
+  // The two ways to play a pair, side by side, next to the beat pointed at (or
+  // tapped). Filmed once with the 3D hands, then played back as pictures, so
+  // that it takes nothing from the metronome.
+  const pairTip = document.getElementById("pairTip"), pairWays = [...pairTip.querySelectorAll(".pair-way")], pairNote = document.getElementById("pairTipNote");
+  const pairFilms = {}; // by bol
+  let pairAt = null, pairWait = 0; // { cell, sec, beat, bol }
+  function waitPairTip(what, ms){ clearTimeout(pairWait); pairWait = setTimeout(what, ms); }
+  function hidePairTip(){ clearTimeout(pairWait); pairAt = null; pairTip.hidden = true; }
+  function markPairTip(){
+    if (!pairAt) return;
+    const on = isPaired(pairAt.sec, pairAt.beat);
+    pairWays.forEach((way, i) => way.setAttribute("aria-pressed", on === !!i));
+  }
+  function placePairTip(){
+    const { cell } = pairAt, panel = pairTip.offsetParent, box = cell.getBoundingClientRect(), scale = box.width / cell.offsetWidth || 1;
+    const high = pairTip.offsetHeight + 8, dock = document.querySelector(".dock").getBoundingClientRect().top;
+    const below = box.bottom + high * scale < dock || box.top < high * scale;
+    pairTip.style.top = (below ? cell.offsetTop + cell.offsetHeight + 8 : cell.offsetTop - high) + "px";
+    pairTip.style.left = Math.max(6, Math.min(panel.clientWidth - pairTip.offsetWidth - 6, cell.offsetLeft + (cell.offsetWidth - pairTip.offsetWidth) / 2)) + "px";
+  }
+  async function showPairTip(cell, sec, beat, bol){
+    clearTimeout(pairWait);
+    if (pairAt && pairAt.cell === cell) return;
+    const at = pairAt = { cell, sec, beat, bol }, name = bol === "Ge" ? "Ghe" : "Ke";
+    document.getElementById("pairTipTitle").textContent = `${name} ${name}: two ways to play it`;
+    pairWays[0].querySelector("small").textContent = bol === "Ge" ? "same fingers, twice" : "flat hand, twice";
+    pairWays.forEach(way => { const c = way.querySelector("canvas"); c.getContext("2d").clearRect(0, 0, c.width, c.height); });
+    pairNote.textContent = "Loading the hands\u2026";
+    pairTip.hidden = false;
+    markPairTip();
+    placePairTip();
+    let film;
+    try {
+      await loadHands();
+      film = await (pairFilms[bol] = pairFilms[bol] || window.HandView.film(bol, 380, 300));
+    } catch (e){
+      console.error(e);
+      delete pairFilms[bol];
+      if (pairAt === at) pairNote.textContent = "Couldn't load the hands.";
+      return;
+    }
+    if (pairAt !== at) return;
+    pairNote.textContent = "Tap one to choose it for this beat.";
+    const began = performance.now(), calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let shown = -1;
+    (function play(){
+      if (pairAt !== at) return;
+      if (!at.cell.isConnected){ // the grid was built again: stay with the beat, if it is still there
+        const again = parseInt(kGridKey, 10) === sec && kCells[beat];
+        if (!again || !again.classList.contains("has-pair")) return hidePairTip();
+        at.cell = again;
+        placePairTip();
+      }
+      const i = calm ? 1 : Math.floor((performance.now() - began) / 1000 * film.fps) % film.count;
+      if (i !== shown) pairWays.forEach((way, n) => {
+        const c = way.querySelector("canvas");
+        if (c.width !== film.w){ c.width = film.w; c.height = film.h; }
+        const g = c.getContext("2d");
+        g.clearRect(0, 0, film.w, film.h);
+        g.drawImage(film.sheets[n], i % film.cols * film.w, Math.floor(i / film.cols) * film.h, film.w, film.h, 0, 0, film.w, film.h);
+      });
+      shown = i;
+      requestAnimationFrame(play);
+    })();
+  }
+  pairWays.forEach((way, i) => way.addEventListener("click", ()=>{
+    if (pairAt && isPaired(pairAt.sec, pairAt.beat) !== !!i) togglePair(pairAt.sec, pairAt.beat);
+  }));
+  pairTip.addEventListener("pointerenter", ()=> clearTimeout(pairWait));
+  pairTip.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") waitPairTip(hidePairTip, 250); });
+  document.addEventListener("pointerdown", e => { if (pairAt && !pairTip.contains(e.target) && !pairAt.cell.contains(e.target)) hidePairTip(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hidePairTip(); });
 
   function setPairs(pairs){ // from the next beat
     const item = currentItem();

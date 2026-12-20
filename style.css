@@ -580,6 +580,23 @@ body.kayda-dragging .kayda-drop{ border-color:var(--gold); }
   font-size:.68rem; line-height:1.25; letter-spacing:1px; color:var(--teal);
 }
 .kayda-cell.paired.current::after{ color:var(--on-gold); }
+/* The two ways to play such a pair, side by side. */
+.pair-tip{
+  position:absolute; z-index:5; width:min(430px, calc(100% - 12px)); box-sizing:border-box; padding:10px;
+  background:var(--panel); border:1px solid var(--gold-dim); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.45);
+  text-align:center; font-size:.9rem;
+}
+.pair-tip[hidden]{ display:none; }
+.pair-ways{ display:flex; gap:8px; margin:8px 0 6px; }
+.pair-way{
+  flex:1 1 0; min-width:0; padding:6px 6px 8px; display:flex; flex-direction:column; align-items:center; gap:2px;
+  background:var(--bg2); color:var(--text); border:2px solid var(--panel-border); border-radius:10px; font:inherit; cursor:pointer;
+}
+.pair-way canvas{ width:100%; height:auto; border-radius:6px; }
+.pair-way i{ font-style:normal; color:var(--teal); }
+.pair-way[aria-pressed="true"]{ border-color:var(--gold); }
+.pair-way[aria-pressed="true"] span{ font-weight:700; }
+.pair-tip small{ color:var(--text-dim); font-size:.78rem; }
 .kayda-cell.sam{ border-color:var(--gold-dim); }
 .kayda-cell.sam .mark{ color:var(--gold); }
 .kayda-cell.khali .mark{ color:var(--teal); }
